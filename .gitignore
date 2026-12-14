@@ -1,0 +1,34 @@
+# Environment & virtual environments
+.env
+.env.*
+!.env.example
+.venv/
+venv/
+env/
+
+# Python bytecode & tool caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Local dataset, traces, caches & generated outputs
+dataset/
+traces/
+cache/
+output.csv
+sample_pred.csv
+*.zip
+*.csv.tmp
+*.json.tmp
+
+# IDE & OS files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
