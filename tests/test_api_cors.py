@@ -97,6 +97,18 @@ def test_default_cors_accepts_localhost_3000_and_rejects_unconfigured() -> None:
             assert bad_preflight.status_code == 400
             assert "access-control-allow-origin" not in bad_preflight.headers
 
+            # Allowed default origin: OPTIONS preflight for POST /api/v1/media/upload
+            media_preflight = client.options(
+                "/api/v1/media/upload",
+                headers={
+                    "Origin": "http://localhost:3000",
+                    "Access-Control-Request-Method": "POST",
+                    "Access-Control-Request-Headers": "Content-Type",
+                },
+            )
+            assert media_preflight.status_code == 200
+            assert media_preflight.headers.get("access-control-allow-origin") == "http://localhost:3000"
+
             # Disallowed HTTP method on preflight (DELETE)
             bad_method = client.options(
                 "/api/v1/allocate/stream",
