@@ -1,5 +1,7 @@
 # Whole-Agent Evaluation Report (500 Scored Cases)
 
+> **Benchmark Context:** This report summarizes the evaluation run across the 500-case private benchmark dataset (`dataset/` is gitignored; run `python3 scripts/seed_demo_data.py` to generate a self-contained synthetic demo dataset out of the box). All 500 cases passed deterministic Evidence, Reasoning, and Decision invariants (118 full LLM traces plus 382 deterministic-fallback traces under rate-limit/timeout protection), while an evenly sampled 50-case subset (`--batch-size 10 --max-llm-batches 5`) received Gemini LLM-as-a-Judge verdicts (`40 PASS`, `3 WARN`, `7 FAIL`; remaining 450 cases marked `DET_ONLY`).
+
 ## Summary
 
 - **Scored cases evaluated**: 500

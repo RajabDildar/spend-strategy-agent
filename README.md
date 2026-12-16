@@ -1,5 +1,7 @@
 # spend-strategy-agent
 
+[![CI](https://github.com/RajabDildar/spend-strategy-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/RajabDildar/spend-strategy-agent/actions/workflows/ci.yml)
+
 A verifiable, multimodal marketing budget allocation agent built with **LangGraph**, **Pydantic v2**, **SQLite**, and **Google Gemini** (`google-genai`).
 
 Given a client request with a decision cutoff date (`as_of`), remaining campaign budget, primary optimization objective (`cost_per_outcome`, `max_confirmed_outcomes`, or `net_value`), and a safety guardrail metric (`secondary_metric` limit), the agent synthesizes read-only SQLite evidence, markdown campaign briefs, and actual creative images/videos into a strictly verified, citation-grounded budget allocation plan.
@@ -56,9 +58,12 @@ spend-strategy-agent/
 │   ├── test_media_unit.py   # Offline multimodal upload, retry/fallback, and cache-hit tests
 │   └── test_agent_offline.py# Pydantic serialization and LangGraph verify->retry routing tests
 ├── scripts/
+│   ├── seed_demo_data.py    # Self-contained 4-case synthetic demo dataset + 2 PNG generator
 │   ├── inspect_dataset.py   # Read-only SQLite, CSV, brief, and media inventory inspector
-│   ├── smoke_media.py       # Single image + video smoke check for MediaInspector
+│   ├── smoke_media.py       # Single image/video smoke check for MediaInspector
 │   └── compare_samples.py   # Accuracy and status diff checker against sample_output.csv
+├── .github/
+│   └── workflows/ci.yml     # Python 3.11 CI running demo seeder + offline test suites
 ├── evaluation/
 │   ├── evaluation.md        # 500-case evaluation summary & per-case verdicts
 │   └── usage_report.md      # Token and cost breakdown across Gemini models
@@ -102,7 +107,7 @@ Evaluated against the 37 worked sample cases (`scripts/compare_samples.py`) and 
 
 ### 1. Install Dependencies
 
-Requires Python 3.11+ (tested on Python 3.13):
+Requires Python 3.11+ (tested on Python 3.13; CI runs on Python 3.11):
 
 ```bash
 python3 -m venv .venv
@@ -110,7 +115,17 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-### 2. Configure Environment
+### 2. 1-Command Demo Quickstart (Zero External Data)
+
+Generate a self-contained 4-case synthetic demo dataset inside `dataset/` (`demo_01`–`demo_04`, all 8 SQLite databases, briefs, and 2 synthetic PNG creatives; kept gitignored) and run the full pipeline immediately:
+
+```bash
+python3 scripts/seed_demo_data.py && python3 main.py --limit 4
+```
+
+> **Note:** `seed_demo_data.py` refuses to overwrite an existing non-empty directory unless `--force` is passed (use `--output-dir` to target another folder). Without `GEMINI_API_KEY`, `main.py` cleanly falls back to its deterministic guardrail-compliant planner; with `GEMINI_API_KEY` set in `.env`, it executes full Gemini tool-calling and multimodal creative inspection.
+
+### 3. Configure Environment (Optional for Full Gemini Mode)
 
 ```bash
 cp .env.example .env
@@ -125,7 +140,7 @@ Environment variables supported in `.env`:
 - `GEMINI_EVAL_MODELS`: Comma-separated model fallback order for the batched evaluator.
 - `GEMINI_RPM_LIMIT`: Default requests-per-minute pacing limit (`30`; `0` disables pacing).
 
-### 3. Run the Agent
+### 4. Run the Agent (Full or Custom Input)
 
 ```bash
 python3 main.py
@@ -151,7 +166,7 @@ python3 main.py --resume --rpm 30 --workers 4 --timeout 60
 | `--timeout` | `60.0` | Per-case LLM timeout in seconds before deterministic fallback |
 | `--traces-dir` | `traces` | Output directory for `<case_id>.json` traces and `usage_log.jsonl` |
 
-### 4. Run the Evaluator
+### 5. Run the Evaluator
 
 ```bash
 python3 evaluator.py --max-llm-batches 5 --batch-size 10
@@ -202,15 +217,22 @@ Local datasets live under `dataset/` (excluded from version control via `.gitign
 
 ## Tests & Utility Scripts
 
-Run all offline unit and dataset verification tests from the repository root:
+Run the offline unit and demo-dataset verification suites (no API keys or external data required):
 
 ```bash
-python3 tests/test_tools.py && python3 tests/test_media_unit.py && python3 tests/test_agent_offline.py
+python3 scripts/seed_demo_data.py && python3 tests/test_agent_offline.py && python3 tests/test_media_unit.py
 ```
 
-Diagnostic & comparison scripts in `scripts/`:
+When the full 500-case + 37-sample benchmark `dataset/` is present, also run the full dataset integrity checks:
 
 ```bash
+python3 tests/test_tools.py
+```
+
+Diagnostic & comparison scripts in `scripts/` (all guard gracefully if `dataset/` has not been seeded yet):
+
+```bash
+python3 scripts/seed_demo_data.py --output-dir /tmp/spend_demo_dataset
 python3 scripts/inspect_dataset.py
 python3 scripts/compare_samples.py --pred sample_pred.csv
 python3 scripts/smoke_media.py   # Requires GEMINI_API_KEY (hits cache after first run)

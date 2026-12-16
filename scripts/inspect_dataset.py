@@ -3,16 +3,26 @@
 
 from __future__ import annotations
 
+import argparse
 import csv
 import json
 import mimetypes
 import os
 import sqlite3
+import sys
 from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-DATASET_DIR = ROOT / "dataset"
+DATASET_DIR = Path(os.environ.get("SPEND_DATASET_DIR", str(ROOT / "dataset")))
+
+
+def _check_dataset_ready(dataset_dir: Path) -> bool:
+    if not dataset_dir.is_dir():
+        return False
+    has_sqlite = any(dataset_dir.glob("*.sqlite"))
+    has_requests = (dataset_dir / "marketing_requests.csv").is_file()
+    return has_sqlite and has_requests
 
 
 def inspect_sqlite_dbs() -> None:
@@ -100,6 +110,9 @@ def inspect_request_csvs() -> None:
     print("=" * 80)
     for csv_name in ["sample_marketing_requests.csv", "marketing_requests.csv"]:
         path = DATASET_DIR / csv_name
+        if not path.is_file():
+            print(f"\nFile: {csv_name} (not present, skipping)")
+            continue
         with path.open("r", encoding="utf-8", newline="") as f:
             reader = csv.DictReader(f)
             fieldnames = reader.fieldnames or []
@@ -192,9 +205,15 @@ def inspect_sample_output() -> None:
     print("4. SAMPLE OUTPUT (3 FULL PARSED ROWS FROM dataset/sample_output.csv)")
     print("=" * 80)
     out_header_path = DATASET_DIR / "output.csv"
-    print(f"dataset/output.csv raw content:\n{out_header_path.read_text(encoding='utf-8')}")
+    if out_header_path.is_file():
+        print(f"dataset/output.csv raw content:\n{out_header_path.read_text(encoding='utf-8')}")
+    else:
+        print("dataset/output.csv (not present, skipping)")
 
     sample_out_path = DATASET_DIR / "sample_output.csv"
+    if not sample_out_path.is_file():
+        print("dataset/sample_output.csv (not present, skipping)\n")
+        return
     with sample_out_path.open("r", encoding="utf-8", newline="") as f:
         reader = csv.DictReader(f)
         fieldnames = reader.fieldnames or []
@@ -280,29 +299,31 @@ def inspect_cross_table_relationships_and_edge_cases() -> None:
                     print(msg)
 
     # Check sample_output edge cases (empty allocations, null values, statuses, etc.)
-    with (DATASET_DIR / "sample_output.csv").open("r", encoding="utf-8", newline="") as f:
-        s_out = list(csv.DictReader(f))
-    statuses = Counter()
-    meets_limits = Counter()
-    comp_statuses = Counter()
-    empty_allocs = 0
-    for r in s_out:
-        allocs = json.loads(r["allocations_json"])
-        if not allocs:
-            empty_allocs += 1
-        for dm in json.loads(r["decision_metrics_json"]):
-            if "primary" in dm:
-                statuses[("primary", dm["primary"].get("status"))] += 1
-            if "secondary" in dm:
-                statuses[("secondary", dm["secondary"].get("status"))] += 1
-                meets_limits[dm["secondary"].get("meets_limit")] += 1
-        for cp in json.loads(r["comparisons_json"]):
-            comp_statuses[cp.get("status")] += 1
-    print("\n--- sample_output.csv summary ---")
-    print(f"Rows with empty allocations_json: {empty_allocs}/{len(s_out)}")
-    print(f"Decision metric statuses: {dict(statuses)}")
-    print(f"Secondary meets_limit values: {dict(meets_limits)}")
-    print(f"Comparison statuses: {dict(comp_statuses)}")
+    sample_out_path = DATASET_DIR / "sample_output.csv"
+    if sample_out_path.is_file():
+        with sample_out_path.open("r", encoding="utf-8", newline="") as f:
+            s_out = list(csv.DictReader(f))
+        statuses = Counter()
+        meets_limits = Counter()
+        comp_statuses = Counter()
+        empty_allocs = 0
+        for r in s_out:
+            allocs = json.loads(r["allocations_json"])
+            if not allocs:
+                empty_allocs += 1
+            for dm in json.loads(r["decision_metrics_json"]):
+                if "primary" in dm:
+                    statuses[("primary", dm["primary"].get("status"))] += 1
+                if "secondary" in dm:
+                    statuses[("secondary", dm["secondary"].get("status"))] += 1
+                    meets_limits[dm["secondary"].get("meets_limit")] += 1
+            for cp in json.loads(r["comparisons_json"]):
+                comp_statuses[cp.get("status")] += 1
+        print("\n--- sample_output.csv summary ---")
+        print(f"Rows with empty allocations_json: {empty_allocs}/{len(s_out)}")
+        print(f"Decision metric statuses: {dict(statuses)}")
+        print(f"Secondary meets_limit values: {dict(meets_limits)}")
+        print(f"Comparison statuses: {dict(comp_statuses)}")
 
     # Check ID linkage & media path alignment
     ads_conn = conns["ads.sqlite"]
@@ -313,7 +334,7 @@ def inspect_cross_table_relationships_and_edge_cases() -> None:
         media_cols = [c for c in cols if "media" in c.lower() or "path" in c.lower() or "file" in c.lower()]
         if media_cols:
             for mc in media_cols:
-                vals = [x[0] for x in ads_conn.execute(f'SELECT DISTINCT "{mc}" FROM "{t}" WHERE "{mc}" IS NOT NULL').fetchall()]
+                vals = [x[0] for x in ads_conn.execute(f'SELECT DISTINCT "{mc}" FROM "{t}" WHERE "{mc}" IS NOT NULL AND "{mc}" != ""').fetchall()]
                 missing = [v for v in vals if not (DATASET_DIR / v).exists() and not (DATASET_DIR / "media" / v).exists() and not (ROOT / v).exists()]
                 print(f"  {t}.{mc}: {len(vals)} distinct non-null paths, sample={vals[:5]}, missing_on_disk={len(missing)} {missing[:5]}")
 
@@ -321,9 +342,34 @@ def inspect_cross_table_relationships_and_edge_cases() -> None:
         c.close()
 
 
-if __name__ == "__main__":
+def main(argv: list[str] | None = None) -> int:
+    global DATASET_DIR
+    parser = argparse.ArgumentParser(
+        description="Inspect SQLite databases, CSVs, briefs, and media in dataset/."
+    )
+    parser.add_argument(
+        "--dataset-dir",
+        default=str(DATASET_DIR),
+        help="Path to dataset directory (default: dataset/).",
+    )
+    args = parser.parse_args(argv)
+    DATASET_DIR = Path(args.dataset_dir)
+
+    if not _check_dataset_ready(DATASET_DIR):
+        print(
+            f"Dataset not found or incomplete at {DATASET_DIR}.\n"
+            "Run `python3 scripts/seed_demo_data.py` first to generate a synthetic demo dataset.",
+            file=sys.stderr,
+        )
+        return 1
+
     inspect_sqlite_dbs()
     inspect_request_csvs()
     inspect_media()
     inspect_sample_output()
     inspect_cross_table_relationships_and_edge_cases()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

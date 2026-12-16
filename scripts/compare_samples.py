@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -35,18 +36,58 @@ def _alloc_map(allocs_json: str) -> dict[tuple[str, str], float]:
 
 
 def main() -> int:
+    default_dataset_dir = Path(
+        os.environ.get("SPEND_DATASET_DIR", str(REPO_ROOT / "dataset"))
+    )
     parser = argparse.ArgumentParser(description="Compare predictions against sample_output.csv")
     parser.add_argument("--pred", default=str(REPO_ROOT / "sample_pred.csv"))
-    parser.add_argument("--gold", default=str(REPO_ROOT / "dataset" / "sample_output.csv"))
+    parser.add_argument("--gold", default=str(default_dataset_dir / "sample_output.csv"))
     parser.add_argument(
-        "--requests", default=str(REPO_ROOT / "dataset" / "sample_marketing_requests.csv")
+        "--requests", default=str(default_dataset_dir / "sample_marketing_requests.csv")
+    )
+    parser.add_argument(
+        "--dataset-dir",
+        default=str(default_dataset_dir),
+        help="Path to dataset directory (default: dataset/).",
     )
     args = parser.parse_args()
 
-    pred_cols, pred_rows = _load_csv_by_case(Path(args.pred))
-    gold_cols, gold_rows = _load_csv_by_case(Path(args.gold))
-    reqs = {r["case_id"]: r for r in load_marketing_requests(args.requests)}
-    store = DatasetStore(REPO_ROOT / "dataset")
+    dataset_dir = Path(args.dataset_dir)
+    if not dataset_dir.is_dir() or not (dataset_dir / "ads.sqlite").is_file():
+        print(
+            f"Dataset not found or incomplete at {dataset_dir}.\n"
+            "Run `python3 scripts/seed_demo_data.py` first to generate a synthetic demo dataset "
+            "(and provide worked reference files via --gold / --requests if comparing against gold outputs).",
+            file=sys.stderr,
+        )
+        return 1
+
+    gold_path = Path(args.gold)
+    requests_path = Path(args.requests)
+    pred_path = Path(args.pred)
+
+    if not gold_path.is_file() or not requests_path.is_file():
+        missing = [str(p) for p in (gold_path, requests_path) if not p.is_file()]
+        print(
+            f"Reference sample file(s) not found: {', '.join(missing)}.\n"
+            "Note: `python3 scripts/seed_demo_data.py` generates a minimal synthetic demo dataset "
+            "without worked reference outputs; pass --gold and --requests to compare custom files.",
+            file=sys.stderr,
+        )
+        return 1
+
+    if not pred_path.is_file():
+        print(
+            f"Prediction CSV not found at {pred_path}.\n"
+            f"Generate predictions first (e.g., `python3 main.py --input {requests_path} --output {pred_path}`).",
+            file=sys.stderr,
+        )
+        return 1
+
+    pred_cols, pred_rows = _load_csv_by_case(pred_path)
+    gold_cols, gold_rows = _load_csv_by_case(gold_path)
+    reqs = {r["case_id"]: r for r in load_marketing_requests(requests_path)}
+    store = DatasetStore(dataset_dir)
 
     assert pred_cols == list(OUTPUT_CSV_COLUMNS), f"Header mismatch: {pred_cols}"
     assert gold_cols == list(OUTPUT_CSV_COLUMNS)
