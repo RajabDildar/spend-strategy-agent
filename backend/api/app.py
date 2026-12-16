@@ -1,0 +1,62 @@
+"""FastAPI application factory, CORS configuration, lifespan, and OpenAPI metadata."""
+
+from __future__ import annotations
+
+import asyncio
+from contextlib import asynccontextmanager
+from typing import AsyncIterator
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from backend.api.deps import AppSettings, build_backend_state
+from backend.api.routes import campaigns_router, evaluate_router, health_router
+
+
+def create_app(settings: AppSettings | None = None) -> FastAPI:
+    """Create and configure the FastAPI application instance."""
+    resolved_for_cors = settings or AppSettings.from_env()
+
+    @asynccontextmanager
+    async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
+        app_instance.state.settings_override = settings
+        app_instance.state.backend = await asyncio.to_thread(build_backend_state, settings)
+        yield
+
+    application = FastAPI(
+        title="Spend Strategy Agent API",
+        version="2.0.0",
+        description=(
+            "Read-only campaign intelligence, temporal cutoff inspection (`as_of`), "
+            "and trace audit API for Spend Strategy Agent."
+        ),
+        lifespan=lifespan,
+    )
+    application.state.settings_override = settings
+
+    application.add_middleware(
+        CORSMiddleware,
+        allow_origins=resolved_for_cors.cors_origins,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    application.include_router(health_router)
+    application.include_router(campaigns_router)
+    application.include_router(evaluate_router)
+
+    @application.get("/", include_in_schema=False)
+    async def root() -> dict[str, str]:
+        return {
+            "service": "spend-strategy-agent",
+            "version": "2.0.0",
+            "docs": "/docs",
+            "openapi": "/openapi.json",
+            "health": "/api/v1/health",
+        }
+
+    return application
+
+
+app = create_app()

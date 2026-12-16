@@ -1,0 +1,396 @@
+"""Pydantic v2 request and response schemas for the Spend Strategy Agent API."""
+
+from __future__ import annotations
+
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from schemas import CampaignPlan, PrimaryMetric, ScopeRef, SecondaryMetric
+
+
+class ModelsInfo(BaseModel):
+    agent_models: list[str]
+    media_models: list[str]
+    eval_models: list[str]
+    gemini_api_key_configured: bool
+
+
+class DatasetHealthInfo(BaseModel):
+    available: bool
+    dataset_dir: str
+    requests_count: int
+    campaign_briefs_count: int
+    sqlite_dbs_present: list[str]
+    missing_files: list[str]
+
+
+class CacheStatsInfo(BaseModel):
+    creative_cache_exists: bool
+    creative_cache_entries: int
+    completed_traces_count: int
+    usage_events_count: int
+    usage_total_tokens: int
+    usage_estimated_cost_usd: float
+    session_model_calls: int
+
+
+class HealthResponse(BaseModel):
+    status: Literal["ok"] = "ok"
+    version: str
+    timestamp: str
+    models: ModelsInfo
+    dataset: DatasetHealthInfo
+    cache: CacheStatsInfo
+
+
+class CampaignSummary(BaseModel):
+    campaign_id: str
+    title: str | None = None
+    brief_file: str | None = None
+    total_cases: int
+    completed_cases: int
+    unrun_cases: int
+    objectives: list[str] = Field(default_factory=list)
+    case_ids: list[str] = Field(default_factory=list)
+
+
+class CampaignListResponse(BaseModel):
+    total: int
+    items: list[CampaignSummary]
+
+
+class CaseSummary(BaseModel):
+    case_id: str
+    campaign_id: str
+    campaign_title: str | None = None
+    question: str
+    as_of: str
+    decision_deadline: str
+    budget_usd: float
+    objective: str
+    success_event: str
+    outcome_value_usd: float | None = None
+    incentive_cost_usd: float | None = None
+    secondary_metric: str
+    secondary_operator: str
+    secondary_limit_pct: float
+    status: Literal["unrun", "completed"]
+    verifier_passed: bool | None = None
+    retries_used: int | None = None
+    saved_at: str | None = None
+
+
+class CaseListResponse(BaseModel):
+    total: int
+    limit: int
+    offset: int
+    completed_count: int
+    unrun_count: int
+    items: list[CaseSummary]
+
+
+class CaseRequestModel(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    case_id: str
+    campaign_id: str
+    question: str
+    as_of: str
+    decision_deadline: str
+    budget_usd: float
+    objective: str
+    success_event: str
+    outcome_value_usd: float | None = None
+    incentive_cost_usd: float | None = None
+    secondary_metric: str
+    secondary_operator: str
+    secondary_limit_pct: float
+
+
+class CampaignBriefModel(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    campaign_id: str
+    brief_file: str
+    title: str
+    content: str
+
+
+class CaseScopeModel(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    scope_id: str
+    case_id: str | None = None
+    country: str
+    region: str | None = None
+    audience: str
+    platform: str
+    channel: str
+    device: str | None = None
+    os: str | None = None
+    language: str | None = None
+    age_band: str | None = None
+    eligible: bool | None = None
+    max_spend_usd: float | None = None
+    is_peer: bool | None = None
+
+
+class AdModel(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    ad_id: str
+    campaign_id: str
+    ad_copy: str | None = None
+    cta: str | None = None
+    media_path: str
+    ad_source: Literal["campaign", "peer"]
+    brand: str
+    is_peer: bool
+    media_paths: list[str] = Field(default_factory=list)
+
+
+class AdLimitModel(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    limit_id: str
+    scope_id: str
+    ad_id: str
+    max_spend_usd: float | None = None
+    remaining_capacity: int | None = None
+    effective_on: str
+    reported_on: str
+    reason: str
+
+
+class AdLimitsCollectionModel(BaseModel):
+    active: dict[str, AdLimitModel] = Field(default_factory=dict)
+    active_list: list[AdLimitModel] = Field(default_factory=list)
+    upcoming: list[AdLimitModel] = Field(default_factory=list)
+    all_visible: list[AdLimitModel] = Field(default_factory=list)
+
+
+class OutcomeReportModel(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    report_id: str
+    delivery_id: str
+    event: str
+    stage: str
+    count: int | None = None
+    reported_on: str
+    settles_on: str | None = None
+    measurement_definition: str | None = None
+
+
+class SecondaryReportModel(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    report_id: str
+    delivery_id: str
+    metric: str
+    numerator: int | None = None
+    denominator: int | None = None
+    window_days: int
+    reported_on: str
+    settles_on: str | None = None
+
+
+class ClientDeliveryModel(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    delivery_id: str
+    scope_id: str
+    delivery_date: str
+    impressions: int
+    clicks: int
+    interactions: int | None = None
+    video_starts: int | None = None
+    spend_usd: float
+    ad_id: str
+    ad_source: str
+    is_peer: bool = False
+    outcome_reports: list[OutcomeReportModel] = Field(default_factory=list)
+    secondary_reports: list[SecondaryReportModel] = Field(default_factory=list)
+
+
+class PeerDeliveryModel(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    delivery_id: str
+    ad_id: str
+    brand: str | None = None
+    ad_source: Literal["peer"] = "peer"
+    is_peer: bool = True
+    scope_id: str
+    scope: CaseScopeModel | None = None
+    delivery_date: str
+    spend_usd: float
+    impressions: int
+    clicks: int
+    ad_copy: str | None = None
+    cta: str | None = None
+    media_paths: list[str] = Field(default_factory=list)
+    outcome_reports: list[OutcomeReportModel] = Field(default_factory=list)
+    secondary_reports: list[SecondaryReportModel] = Field(default_factory=list)
+
+
+class SecondaryCountsModel(BaseModel):
+    numerator: int | None = None
+    denominator: int | None = None
+
+
+class PlacementMetricModel(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    ad_variant_id: str
+    scope: ScopeRef
+    scope_eligible: bool
+    region: str | None = None
+    country: str | None = None
+    platform: str | None = None
+    channel: str | None = None
+    audience: str | None = None
+    delivery_ids: list[str] = Field(default_factory=list)
+    spend_usd: float
+    qualifying_outcomes: int | None = None
+    impressions: int
+    clicks: int
+    primary: PrimaryMetric
+    secondary: SecondaryMetric
+    secondary_counts: SecondaryCountsModel
+    scope_max_spend_usd: float | None = None
+    ad_limit_max_spend_usd: float | None = None
+    remaining_capacity: int | None = None
+    effective_max_spend_usd: float
+    outcome_report_ids: list[str] = Field(default_factory=list)
+    secondary_report_ids: list[str] = Field(default_factory=list)
+    ad_limit_id: str | None = None
+
+
+class ABTestSecondaryMetric(SecondaryMetric):
+    numerator: int | None = None
+    denominator: int | None = None
+
+
+class ABTestArmModel(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    arm_id: str
+    delivery_ids: list[str] = Field(default_factory=list)
+    ad_ids: list[str] = Field(default_factory=list)
+    scope_ids: list[str] = Field(default_factory=list)
+    assignment_method: str
+    changed_element: str
+    held_fixed: str
+    reported_on: str
+    spend_usd: float
+    qualifying_outcomes: int | None = None
+    primary: PrimaryMetric
+    secondary: ABTestSecondaryMetric
+    outcome_report_ids: list[str] = Field(default_factory=list)
+    secondary_report_ids: list[str] = Field(default_factory=list)
+
+
+class ABTestModel(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    comparison_id: str
+    reported_on: str
+    arms: list[ABTestArmModel] = Field(default_factory=list)
+
+
+class VideoSegmentMetricModel(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    segment_report_id: str
+    delivery_id: str
+    segment_start_ms: int
+    segment_end_ms: int
+    playbacks_at_start: int
+    playbacks_at_end: int
+    cta_clicks: int | None = None
+    reported_on: str
+    ad_id: str | None = None
+    scope_id: str | None = None
+    is_peer: bool = False
+    retention_pct: float | None = None
+    cta_clicks_per_100_starts: float | None = None
+
+
+class CaseContextResponse(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    default_as_of: str
+    effective_as_of: str
+    as_of_overridden: bool
+    request: CaseRequestModel
+    campaign_brief: CampaignBriefModel
+    eligible_scopes: list[CaseScopeModel] = Field(default_factory=list)
+    ineligible_scopes: list[CaseScopeModel] = Field(default_factory=list)
+    scope_spend_caps: dict[str, float | None] = Field(default_factory=dict)
+    client_ads: list[AdModel] = Field(default_factory=list)
+    peer_ads: list[AdModel] = Field(default_factory=list)
+    ad_limits: AdLimitsCollectionModel
+    client_deliveries: list[ClientDeliveryModel] = Field(default_factory=list)
+    peer_deliveries: list[PeerDeliveryModel] = Field(default_factory=list)
+    eligible_metrics: list[PlacementMetricModel] = Field(default_factory=list)
+    ineligible_metrics: list[PlacementMetricModel] = Field(default_factory=list)
+    settled_metrics: list[PlacementMetricModel] = Field(default_factory=list)
+    pending_or_unsettled_metrics: list[PlacementMetricModel] = Field(default_factory=list)
+    ab_tests: list[ABTestModel] = Field(default_factory=list)
+    video_segment_metrics: list[VideoSegmentMetricModel] = Field(default_factory=list)
+    valid_source_ids: list[str] = Field(default_factory=list)
+
+
+class TraceContextSummary(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    objective: str
+    budget_usd: float
+    eligible_scopes: int
+    ineligible_scopes: int
+    client_ads: int
+    peer_ads: int
+    active_ad_limits: int
+    ab_tests: int
+    video_segment_metrics: int
+    valid_source_ids_count: int
+
+
+class VerifierAuditModel(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    case_id: str
+    passed: bool
+    checks: dict[str, bool] = Field(default_factory=dict)
+    errors: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+
+
+class TraceTokenUsage(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    calls: list[dict[str, Any]] = Field(default_factory=list)
+    total_input_tokens: int = 0
+    total_output_tokens: int = 0
+    total_tokens: int = 0
+    estimated_cost_usd: float = 0.0
+
+
+class TraceResponse(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    case_id: str
+    campaign_id: str
+    as_of: str
+    saved_at: str
+    context_summary: TraceContextSummary
+    allocation_hint: dict[str, Any] | None = None
+    tool_calls: list[dict[str, Any]] = Field(default_factory=list)
+    retries_used: int = 0
+    verification_history: list[VerifierAuditModel] = Field(default_factory=list)
+    verifier_result: VerifierAuditModel | None = None
+    final_plan: CampaignPlan | None = None
+    csv_row: dict[str, Any] | None = None
+    token_usage: TraceTokenUsage

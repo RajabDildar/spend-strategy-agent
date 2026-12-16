@@ -1,0 +1,187 @@
+"""Shared FastAPI dependencies, settings, read-only guards, and SQLite WAL helper."""
+
+from __future__ import annotations
+
+import os
+import sqlite3
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from dotenv import load_dotenv
+from fastapi import Depends, HTTPException, Request, status
+
+from tools.db_tools import DatasetStore, load_marketing_requests
+from tools.usage_tracker import UsageTracker
+
+REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+
+_DEFAULT_CORS_ORIGINS = (
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+)
+
+
+def _parse_cors_origins(raw: str | None) -> list[str]:
+    if not raw or not raw.strip():
+        return list(_DEFAULT_CORS_ORIGINS)
+    origins = [origin.strip() for origin in raw.split(",") if origin.strip()]
+    return origins or list(_DEFAULT_CORS_ORIGINS)
+
+
+@dataclass(frozen=True)
+class AppSettings:
+    """Configuration resolved from environment variables or explicit overrides."""
+
+    dataset_dir: Path
+    traces_dir: Path
+    cache_path: Path
+    usage_log_path: Path
+    cors_origins: list[str] = field(default_factory=lambda: list(_DEFAULT_CORS_ORIGINS))
+
+    @classmethod
+    def from_env(cls) -> "AppSettings":
+        env_file = REPO_ROOT / ".env"
+        if env_file.is_file():
+            load_dotenv(env_file, override=False)
+
+        dataset_dir = Path(
+            os.environ.get("SPEND_DATASET_DIR", str(REPO_ROOT / "dataset"))
+        ).resolve()
+        traces_dir = Path(
+            os.environ.get("SPEND_TRACES_DIR", str(REPO_ROOT / "traces"))
+        ).resolve()
+        cache_path = Path(
+            os.environ.get(
+                "SPEND_CACHE_PATH",
+                str(REPO_ROOT / "cache" / "creative_cache.json"),
+            )
+        ).resolve()
+        usage_log_path = Path(
+            os.environ.get(
+                "SPEND_USAGE_LOG_PATH",
+                str(traces_dir / "usage_log.jsonl"),
+            )
+        ).resolve()
+        cors_origins = _parse_cors_origins(os.environ.get("SPEND_CORS_ORIGINS"))
+        return cls(
+            dataset_dir=dataset_dir,
+            traces_dir=traces_dir,
+            cache_path=cache_path,
+            usage_log_path=usage_log_path,
+            cors_origins=cors_origins,
+        )
+
+
+def configure_sqlite_wal(
+    db_path: str | Path,
+    *,
+    dataset_dir: str | Path | None = None,
+) -> sqlite3.Connection:
+    """Open a writable runtime SQLite DB with WAL enabled, never inside dataset/.
+
+    All dataset/*.sqlite databases must remain strictly read-only (?mode=ro).
+    """
+    resolved_db = Path(db_path).resolve()
+    forbidden_roots = [REPO_ROOT / "dataset"]
+    if dataset_dir is not None:
+        forbidden_roots.append(Path(dataset_dir).resolve())
+    for forbidden in forbidden_roots:
+        resolved_forbidden = forbidden.resolve()
+        if resolved_db == resolved_forbidden or resolved_db.is_relative_to(resolved_forbidden):
+            raise ValueError(
+                f"Refusing to open dataset SQLite path in writable WAL mode: {resolved_db}. "
+                "Keep all dataset/ databases strictly read-only (?mode=ro)."
+            )
+
+    resolved_db.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(resolved_db), check_same_thread=False)
+    conn.execute("PRAGMA journal_mode=WAL;")
+    conn.execute("PRAGMA synchronous=NORMAL;")
+    conn.execute("PRAGMA busy_timeout=5000;")
+    return conn
+
+
+class BackendState:
+    """Shared application state initialized during FastAPI lifespan."""
+
+    def __init__(self, settings: AppSettings) -> None:
+        self.settings = settings
+        self.store = DatasetStore(dataset_dir=settings.dataset_dir)
+        self.usage_tracker = UsageTracker(log_path=settings.usage_log_path)
+
+
+def build_backend_state(settings: AppSettings | None = None) -> BackendState:
+    resolved = settings or AppSettings.from_env()
+    return BackendState(settings=resolved)
+
+
+def get_backend_state(request: Request) -> BackendState:
+    """Retrieve shared BackendState from app.state (initializing lazily if needed)."""
+    backend = getattr(request.app.state, "backend", None)
+    if backend is None:
+        explicit_settings = getattr(request.app.state, "settings_override", None)
+        backend = build_backend_state(explicit_settings)
+        request.app.state.backend = backend
+    return backend
+
+
+def get_settings(
+    backend: BackendState = Depends(get_backend_state),
+) -> AppSettings:
+    return backend.settings
+
+
+def get_dataset_store(
+    backend: BackendState = Depends(get_backend_state),
+) -> DatasetStore:
+    return backend.store
+
+
+def get_usage_tracker(
+    backend: BackendState = Depends(get_backend_state),
+) -> UsageTracker:
+    return backend.usage_tracker
+
+
+def check_dataset_availability(dataset_dir: Path) -> tuple[bool, list[str], list[str]]:
+    """Return (is_available, present_sqlite_dbs, missing_files)."""
+    present_dbs: list[str] = []
+    missing_files: list[str] = []
+
+    if not (dataset_dir / "marketing_requests.csv").is_file():
+        missing_files.append("marketing_requests.csv")
+
+    for db_name in DatasetStore.DB_FILES:
+        if (dataset_dir / db_name).is_file():
+            present_dbs.append(db_name)
+        else:
+            missing_files.append(db_name)
+
+    return len(missing_files) == 0, present_dbs, missing_files
+
+
+def load_requests_or_503(dataset_dir: Path) -> list[dict[str, str]]:
+    """Load marketing_requests.csv or raise HTTP 503 with seeding instructions."""
+    csv_path = dataset_dir / "marketing_requests.csv"
+    if not csv_path.is_file():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=(
+                f"Dataset not available: missing {csv_path}. "
+                "Run `python3 scripts/seed_demo_data.py` to generate demo data."
+            ),
+        )
+    return load_marketing_requests(csv_path)
+
+
+def ensure_dataset_ready_or_503(dataset_dir: Path) -> None:
+    """Verify marketing_requests.csv and all 8 SQLite files exist."""
+    available, _, missing = check_dataset_availability(dataset_dir)
+    if not available:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=(
+                f"Dataset incomplete at {dataset_dir}; missing: {', '.join(missing)}. "
+                "Run `python3 scripts/seed_demo_data.py` to generate demo data."
+            ),
+        )

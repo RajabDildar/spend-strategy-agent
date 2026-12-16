@@ -33,3 +33,6 @@ jobs:
 
       - name: Run offline media inspector unit tests
         run: python3 tests/test_media_unit.py
+
+      - name: Run FastAPI campaign API tests
+        run: python3 tests/test_api_campaigns.py
