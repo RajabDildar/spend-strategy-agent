@@ -124,6 +124,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/allocate/{thread_id}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resume an interrupted HITL LangGraph allocation session
+         * @description Resume a paused HITL approval thread from traces/checkpoints.sqlite.
+         */
+        post: operations["allocate_resume_api_v1_allocate__thread_id__resume_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/traces/{case_id}": {
         parameters: {
             query?: never;
@@ -362,6 +382,11 @@ export interface components {
              * @description Optional override for maximum deterministic verifier retries
              */
             max_verify_retries?: number | null;
+            /**
+             * Require Approval Above Usd
+             * @description Optional spend threshold in USD; pause before saving trace for human approval when total allocated spend exceeds this amount or verifier warnings occur.
+             */
+            require_approval_above_usd?: number | null;
         };
         /**
          * AllocateResponse
@@ -1304,6 +1329,86 @@ export interface components {
              */
             status: "confirmed" | "pending" | "unavailable" | "partial_window" | "projected";
         };
+        /**
+         * ResumeAllocationRequest
+         * @description Request body for POST /api/v1/allocate/{thread_id}/resume.
+         */
+        ResumeAllocationRequest: {
+            /**
+             * Approved
+             * @description True to approve and persist trace, False to reject with feedback
+             */
+            approved: boolean;
+            /**
+             * Feedback
+             * @description Optional reviewer feedback (used by agent_node when approved=False)
+             */
+            feedback?: string | null;
+            /**
+             * Stream
+             * @description Stream resumed LangGraph updates as SSE (true) or return JSON (false)
+             * @default true
+             */
+            stream: boolean;
+        };
+        /**
+         * ResumeAllocationResponse
+         * @description Synchronous JSON response for POST /api/v1/allocate/{thread_id}/resume when stream=false.
+         */
+        ResumeAllocationResponse: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "completed" | "approval_required";
+            /** Thread Id */
+            thread_id: string;
+            /** Run Id */
+            run_id: string;
+            /** Case Id */
+            case_id: string;
+            plan: components["schemas"]["CampaignPlan"];
+            usage: components["schemas"]["AllocateUsageSummary"];
+            /**
+             * Fallback Used
+             * @default false
+             */
+            fallback_used: boolean;
+            trace_summary?: components["schemas"]["AllocateTraceSummary"] | null;
+            approval_required?: components["schemas"]["SSEApprovalRequiredPayload"] | null;
+        };
+        /** SSEApprovalRequiredPayload */
+        SSEApprovalRequiredPayload: {
+            /** Run Id */
+            run_id: string;
+            /** Thread Id */
+            thread_id: string;
+            /** Case Id */
+            case_id: string;
+            /** As Of */
+            as_of: string;
+            /** Budget Usd */
+            budget_usd: number;
+            /** Require Approval Above Usd */
+            require_approval_above_usd?: number | null;
+            /** Total Allocated Usd */
+            total_allocated_usd: number;
+            /** Trigger Reasons */
+            trigger_reasons?: string[];
+            plan: components["schemas"]["CampaignPlan"];
+            verifier_result?: components["schemas"]["VerifierAuditModel"] | null;
+            usage: components["schemas"]["AllocateUsageSummary"];
+            /**
+             * Fallback Used
+             * @default false
+             */
+            fallback_used: boolean;
+            /**
+             * Retries Used
+             * @default 0
+             */
+            retries_used: number;
+        };
         /** ScopeRef */
         ScopeRef: {
             /** Scope Id */
@@ -1359,6 +1464,20 @@ export interface components {
             settles_on?: string | null;
         } & {
             [key: string]: unknown;
+        };
+        /**
+         * SessionExpiredErrorResponse
+         * @description HTTP 404 payload when a checkpointed thread_id is missing (e.g. ephemeral disk reset).
+         */
+        SessionExpiredErrorResponse: {
+            /**
+             * Error Code
+             * @default SESSION_EXPIRED
+             * @constant
+             */
+            error_code: "SESSION_EXPIRED";
+            /** Detail */
+            detail: string;
         };
         /** TimestampedScene */
         TimestampedScene: {
@@ -1713,6 +1832,51 @@ export interface operations {
                 content: {
                     "application/json": unknown;
                     "text/event-stream": string;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    allocate_resume_api_v1_allocate__thread_id__resume_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                thread_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResumeAllocationRequest"];
+            };
+        };
+        responses: {
+            /** @description Resumed SSE stream or JSON allocation response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResumeAllocationResponse"];
+                    "text/event-stream": string;
+                };
+            };
+            /** @description Checkpoint session missing or expired (e.g. ephemeral disk reset) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionExpiredErrorResponse"];
                 };
             };
             /** @description Validation Error */

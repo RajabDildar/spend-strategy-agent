@@ -40,8 +40,12 @@ def create_app(
         app_instance.state.runtime_factory = runtime_factory
         app_instance.state.eval_llm_factory = eval_llm_factory
         app_instance.state.media_inspector_factory = media_inspector_factory
-        app_instance.state.backend = await asyncio.to_thread(build_backend_state, settings)
-        yield
+        backend = await asyncio.to_thread(build_backend_state, settings)
+        app_instance.state.backend = backend
+        try:
+            yield
+        finally:
+            await asyncio.to_thread(backend.close)
 
     application = FastAPI(
         title="Spend Strategy Agent API",

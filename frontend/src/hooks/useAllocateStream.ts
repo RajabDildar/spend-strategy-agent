@@ -2,12 +2,14 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  extractErrorDetail,
+  extractErrorInfo,
   getApiBaseUrl,
   parseRetryAfterSeconds,
   type AllocateRequest,
   type AllocateUsageSummary,
   type CampaignPlan,
+  type ResumeAllocationRequest,
+  type SSEApprovalRequiredPayload,
   type SSENodeCompletedPayload,
   type SSERunCompletedPayload,
   type SSERunErrorPayload,
@@ -20,6 +22,7 @@ import {
 export type StreamStatus =
   | "idle"
   | "streaming"
+  | "approval_required"
   | "completed"
   | "cancelled"
   | "rate_limited"
@@ -52,6 +55,12 @@ export type TimelineEntry =
     }
   | {
       id: string;
+      kind: "approval_required";
+      receivedAtMs: number;
+      payload: SSEApprovalRequiredPayload;
+    }
+  | {
+      id: string;
       kind: "run_completed";
       receivedAtMs: number;
       payload: SSERunCompletedPayload;
@@ -68,11 +77,18 @@ export interface RateLimitInfo {
   retryAfterSeconds: number | null;
 }
 
+export interface ResumeErrorInfo {
+  errorCode: string | null;
+  message: string;
+  isSessionExpired: boolean;
+}
+
 export interface UseAllocateStreamResult {
   status: StreamStatus;
   timeline: TimelineEntry[];
   runStarted: SSERunStartedPayload | null;
   finalPlan: CampaignPlan | null;
+  pendingApproval: SSEApprovalRequiredPayload | null;
   usage: AllocateUsageSummary | null;
   verifierResult: VerifierAuditModel | null;
   fallbackUsed: boolean;
@@ -81,7 +97,15 @@ export interface UseAllocateStreamResult {
   errorMessage: string | null;
   rateLimitInfo: RateLimitInfo | null;
   retryCountdownSeconds: number | null;
+  isResuming: boolean;
+  resumeError: ResumeErrorInfo | null;
+  lastRequest: AllocateRequest | null;
   startStream: (req: AllocateRequest) => Promise<void>;
+  resumeStream: (
+    threadId: string,
+    decision: Pick<ResumeAllocationRequest, "approved" | "feedback">,
+  ) => Promise<void>;
+  rerunLastRequest: () => Promise<void>;
   cancelStream: () => void;
   reset: () => void;
 }
@@ -119,6 +143,8 @@ export function useAllocateStream(
   const [timeline, setTimeline] = useState<TimelineEntry[]>([]);
   const [runStarted, setRunStarted] = useState<SSERunStartedPayload | null>(null);
   const [finalPlan, setFinalPlan] = useState<CampaignPlan | null>(null);
+  const [pendingApproval, setPendingApproval] =
+    useState<SSEApprovalRequiredPayload | null>(null);
   const [usage, setUsage] = useState<AllocateUsageSummary | null>(null);
   const [verifierResult, setVerifierResult] = useState<VerifierAuditModel | null>(null);
   const [fallbackUsed, setFallbackUsed] = useState(false);
@@ -127,6 +153,9 @@ export function useAllocateStream(
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [rateLimitInfo, setRateLimitInfo] = useState<RateLimitInfo | null>(null);
   const [retryCountdownSeconds, setRetryCountdownSeconds] = useState<number | null>(null);
+  const [isResuming, setIsResuming] = useState(false);
+  const [resumeError, setResumeError] = useState<ResumeErrorInfo | null>(null);
+  const [lastRequest, setLastRequest] = useState<AllocateRequest | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
   const seqRef = useRef(0);
@@ -159,6 +188,7 @@ export function useAllocateStream(
     setTimeline([]);
     setRunStarted(null);
     setFinalPlan(null);
+    setPendingApproval(null);
     setUsage(null);
     setVerifierResult(null);
     setFallbackUsed(false);
@@ -167,6 +197,8 @@ export function useAllocateStream(
     setErrorMessage(null);
     setRateLimitInfo(null);
     setRetryCountdownSeconds(null);
+    setIsResuming(false);
+    setResumeError(null);
   }, []);
 
   const cancelStream = useCallback(() => {
@@ -174,131 +206,145 @@ export function useAllocateStream(
       abortRef.current.abort();
       abortRef.current = null;
       setActiveNode(null);
+      setIsResuming(false);
       setStatus("cancelled");
     }
   }, []);
 
-  const startStream = useCallback(async (req: AllocateRequest) => {
-    abortRef.current?.abort();
-    const controller = new AbortController();
-    abortRef.current = controller;
+  const consumeSseStream = useCallback(
+    async (
+      url: string,
+      body: unknown,
+      controller: AbortController,
+      { onHttpError }: { onHttpError?: (response: Response) => Promise<boolean> } = {},
+    ) => {
+      const nextId = (prefix: string) => {
+        seqRef.current += 1;
+        return `${prefix}_${seqRef.current}`;
+      };
 
-    setStatus("streaming");
-    setTimeline([]);
-    setRunStarted(null);
-    setFinalPlan(null);
-    setUsage(null);
-    setVerifierResult(null);
-    setFallbackUsed(false);
-    setRetriesUsed(0);
-    setActiveNode("load_context");
-    setErrorMessage(null);
-    setRateLimitInfo(null);
-    setRetryCountdownSeconds(null);
-
-    const nextId = (prefix: string) => {
-      seqRef.current += 1;
-      return `${prefix}_${seqRef.current}`;
-    };
-
-    const handleFrame = (frame: ParsedSSEFrame) => {
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(frame.data);
-      } catch {
-        return;
-      }
-
-      const now = Date.now();
-      switch (frame.event) {
-        case "run_started": {
-          const payload = parsed as SSERunStartedPayload;
-          setRunStarted(payload);
-          setActiveNode("load_context");
-          setTimeline((prev) => [
-            ...prev,
-            { id: nextId("run_started"), kind: "run_started", receivedAtMs: now, payload },
-          ]);
-          break;
+      const handleFrame = (frame: ParsedSSEFrame) => {
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(frame.data);
+        } catch {
+          return;
         }
-        case "node_completed": {
-          const payload = parsed as SSENodeCompletedPayload;
-          if (payload.node === "load_context") setActiveNode("agent");
-          else if (payload.node === "agent") setActiveNode("verify");
-          else if (payload.node === "verify") {
-            const passed = Boolean(payload.summary?.passed);
-            setActiveNode(passed ? "save_trace" : "agent");
-          } else if (payload.node === "save_trace") {
-            setActiveNode(null);
+
+        const now = Date.now();
+        switch (frame.event) {
+          case "run_started": {
+            const payload = parsed as SSERunStartedPayload;
+            setRunStarted(payload);
+            setActiveNode("load_context");
+            setTimeline((prev) => [
+              ...prev,
+              { id: nextId("run_started"), kind: "run_started", receivedAtMs: now, payload },
+            ]);
+            break;
           }
-          setTimeline((prev) => [
-            ...prev,
-            { id: nextId("node"), kind: "node_completed", receivedAtMs: now, payload },
-          ]);
-          break;
+          case "node_completed": {
+            const payload = parsed as SSENodeCompletedPayload;
+            if (payload.node === "load_context") setActiveNode("agent");
+            else if (payload.node === "agent") setActiveNode("verify");
+            else if (payload.node === "verify") {
+              const passed = Boolean(payload.summary?.passed);
+              setActiveNode(passed ? "save_trace" : "agent");
+            } else if (payload.node === "approval_gate") {
+              const decision = payload.summary?.decision;
+              setActiveNode(decision === "approved" ? "save_trace" : "agent");
+            } else if (payload.node === "save_trace") {
+              setActiveNode(null);
+            }
+            setTimeline((prev) => [
+              ...prev,
+              { id: nextId("node"), kind: "node_completed", receivedAtMs: now, payload },
+            ]);
+            break;
+          }
+          case "tool_called": {
+            const payload = parsed as SSEToolCalledPayload;
+            setTimeline((prev) => [
+              ...prev,
+              { id: nextId("tool"), kind: "tool_called", receivedAtMs: now, payload },
+            ]);
+            break;
+          }
+          case "verifier_result": {
+            const payload = parsed as SSEVerifierResultPayload;
+            setRetriesUsed(payload.retry_count);
+            setTimeline((prev) => [
+              ...prev,
+              { id: nextId("verify"), kind: "verifier_result", receivedAtMs: now, payload },
+            ]);
+            break;
+          }
+          case "approval_required": {
+            const payload = parsed as SSEApprovalRequiredPayload;
+            setPendingApproval(payload);
+            setUsage(payload.usage);
+            setFallbackUsed(payload.fallback_used);
+            setRetriesUsed(payload.retries_used);
+            setVerifierResult(payload.verifier_result ?? null);
+            setResumeError(null);
+            setActiveNode("approval_gate");
+            setStatus("approval_required");
+            setTimeline((prev) => [
+              ...prev,
+              {
+                id: nextId("approval"),
+                kind: "approval_required",
+                receivedAtMs: now,
+                payload,
+              },
+            ]);
+            break;
+          }
+          case "run_completed": {
+            const payload = parsed as SSERunCompletedPayload;
+            setPendingApproval(null);
+            setResumeError(null);
+            setFinalPlan(payload.plan);
+            setUsage(payload.usage);
+            setFallbackUsed(payload.fallback_used);
+            setRetriesUsed(payload.retries_used);
+            setVerifierResult(payload.verifier_result ?? null);
+            setActiveNode(null);
+            setStatus("completed");
+            setTimeline((prev) => [
+              ...prev,
+              { id: nextId("done"), kind: "run_completed", receivedAtMs: now, payload },
+            ]);
+            onCompletedRef.current?.(payload);
+            break;
+          }
+          case "run_error": {
+            const payload = parsed as SSERunErrorPayload;
+            setActiveNode(null);
+            setStatus("error");
+            setErrorMessage(`[${payload.error_code}] ${payload.message}`);
+            setTimeline((prev) => [
+              ...prev,
+              { id: nextId("err"), kind: "run_error", receivedAtMs: now, payload },
+            ]);
+            break;
+          }
+          default:
+            break;
         }
-        case "tool_called": {
-          const payload = parsed as SSEToolCalledPayload;
-          setTimeline((prev) => [
-            ...prev,
-            { id: nextId("tool"), kind: "tool_called", receivedAtMs: now, payload },
-          ]);
-          break;
-        }
-        case "verifier_result": {
-          const payload = parsed as SSEVerifierResultPayload;
-          setRetriesUsed(payload.retry_count);
-          setTimeline((prev) => [
-            ...prev,
-            { id: nextId("verify"), kind: "verifier_result", receivedAtMs: now, payload },
-          ]);
-          break;
-        }
-        case "run_completed": {
-          const payload = parsed as SSERunCompletedPayload;
-          setFinalPlan(payload.plan);
-          setUsage(payload.usage);
-          setFallbackUsed(payload.fallback_used);
-          setRetriesUsed(payload.retries_used);
-          setVerifierResult(payload.verifier_result ?? null);
-          setActiveNode(null);
-          setStatus("completed");
-          setTimeline((prev) => [
-            ...prev,
-            { id: nextId("done"), kind: "run_completed", receivedAtMs: now, payload },
-          ]);
-          onCompletedRef.current?.(payload);
-          break;
-        }
-        case "run_error": {
-          const payload = parsed as SSERunErrorPayload;
-          setActiveNode(null);
-          setStatus("error");
-          setErrorMessage(`[${payload.error_code}] ${payload.message}`);
-          setTimeline((prev) => [
-            ...prev,
-            { id: nextId("err"), kind: "run_error", receivedAtMs: now, payload },
-          ]);
-          break;
-        }
-        default:
-          break;
-      }
-    };
+      };
 
-    try {
-      const url = `${getApiBaseUrl()}/api/v1/allocate/stream`;
       const response = await fetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(req),
+        body: JSON.stringify(body),
         signal: controller.signal,
         cache: "no-store",
       });
 
       if (response.status === 429) {
         const retrySec = parseRetryAfterSeconds(response);
-        const detail = await extractErrorDetail(response);
+        const { detail } = await extractErrorInfo(response);
         setActiveNode(null);
         setStatus("rate_limited");
         setRateLimitInfo({
@@ -312,7 +358,10 @@ export function useAllocateStream(
       }
 
       if (!response.ok) {
-        const detail = await extractErrorDetail(response);
+        if (onHttpError && (await onHttpError(response))) {
+          return;
+        }
+        const { detail } = await extractErrorInfo(response);
         setActiveNode(null);
         setStatus("error");
         setErrorMessage(`HTTP ${response.status}: ${detail}`);
@@ -329,7 +378,7 @@ export function useAllocateStream(
       const reader = response.body.getReader();
       const decoder = new TextDecoder("utf-8");
       let buffer = "";
-      let completedCleanly = false;
+      let terminatedCleanly = false;
 
       const drainBuffer = (flushAll: boolean) => {
         const normalized = buffer.replace(/\r\n/g, "\n");
@@ -345,8 +394,12 @@ export function useAllocateStream(
           if (!trimmed) continue;
           const frame = parseSseBlock(trimmed);
           if (frame) {
-            if (frame.event === "run_completed" || frame.event === "run_error") {
-              completedCleanly = true;
+            if (
+              frame.event === "run_completed" ||
+              frame.event === "run_error" ||
+              frame.event === "approval_required"
+            ) {
+              terminatedCleanly = true;
             }
             handleFrame(frame);
           }
@@ -369,32 +422,138 @@ export function useAllocateStream(
         }
       }
 
-      if (!controller.signal.aborted && !completedCleanly) {
+      if (!controller.signal.aborted && !terminatedCleanly) {
         setActiveNode(null);
         setStatus((prev) => (prev === "streaming" ? "error" : prev));
         setErrorMessage((prev) => prev ?? "SSE stream closed before completion.");
       }
-    } catch (err) {
-      if (controller.signal.aborted || (err instanceof DOMException && err.name === "AbortError")) {
+    },
+    [],
+  );
+
+  const startStream = useCallback(
+    async (req: AllocateRequest) => {
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
+
+      setLastRequest(req);
+      setStatus("streaming");
+      setTimeline([]);
+      setRunStarted(null);
+      setFinalPlan(null);
+      setPendingApproval(null);
+      setUsage(null);
+      setVerifierResult(null);
+      setFallbackUsed(false);
+      setRetriesUsed(0);
+      setActiveNode("load_context");
+      setErrorMessage(null);
+      setRateLimitInfo(null);
+      setRetryCountdownSeconds(null);
+      setIsResuming(false);
+      setResumeError(null);
+
+      try {
+        await consumeSseStream(`${getApiBaseUrl()}/api/v1/allocate/stream`, req, controller);
+      } catch (err) {
+        if (
+          controller.signal.aborted ||
+          (err instanceof DOMException && err.name === "AbortError")
+        ) {
+          setActiveNode(null);
+          setStatus("cancelled");
+          return;
+        }
         setActiveNode(null);
-        setStatus("cancelled");
-        return;
+        setStatus("error");
+        setErrorMessage(err instanceof Error ? err.message : "Failed to stream allocation.");
+      } finally {
+        if (abortRef.current === controller) {
+          abortRef.current = null;
+        }
       }
-      setActiveNode(null);
-      setStatus("error");
-      setErrorMessage(err instanceof Error ? err.message : "Failed to stream allocation.");
-    } finally {
-      if (abortRef.current === controller) {
-        abortRef.current = null;
+    },
+    [consumeSseStream],
+  );
+
+  const resumeStream = useCallback(
+    async (
+      threadId: string,
+      decision: Pick<ResumeAllocationRequest, "approved" | "feedback">,
+    ) => {
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
+
+      setIsResuming(true);
+      setResumeError(null);
+      setErrorMessage(null);
+      setStatus("streaming");
+      setActiveNode("approval_gate");
+
+      try {
+        const url = `${getApiBaseUrl()}/api/v1/allocate/${encodeURIComponent(threadId)}/resume`;
+        await consumeSseStream(
+          url,
+          {
+            approved: decision.approved,
+            feedback: decision.feedback ?? null,
+            stream: true,
+          },
+          controller,
+          {
+            onHttpError: async (response) => {
+              const { detail, errorCode } = await extractErrorInfo(response);
+              const isSessionExpired =
+                response.status === 404 && errorCode === "SESSION_EXPIRED";
+              setResumeError({
+                errorCode,
+                message: detail,
+                isSessionExpired,
+              });
+              setStatus("approval_required");
+              setActiveNode("approval_gate");
+              return true;
+            },
+          },
+        );
+      } catch (err) {
+        if (
+          controller.signal.aborted ||
+          (err instanceof DOMException && err.name === "AbortError")
+        ) {
+          setActiveNode(null);
+          setStatus("cancelled");
+          return;
+        }
+        setResumeError({
+          errorCode: null,
+          message: err instanceof Error ? err.message : "Failed to resume approval session.",
+          isSessionExpired: false,
+        });
+        setStatus("approval_required");
+      } finally {
+        setIsResuming(false);
+        if (abortRef.current === controller) {
+          abortRef.current = null;
+        }
       }
-    }
-  }, []);
+    },
+    [consumeSseStream],
+  );
+
+  const rerunLastRequest = useCallback(async () => {
+    if (!lastRequest) return;
+    await startStream(lastRequest);
+  }, [lastRequest, startStream]);
 
   return {
     status,
     timeline,
     runStarted,
     finalPlan,
+    pendingApproval,
     usage,
     verifierResult,
     fallbackUsed,
@@ -403,7 +562,12 @@ export function useAllocateStream(
     errorMessage,
     rateLimitInfo,
     retryCountdownSeconds,
+    isResuming,
+    resumeError,
+    lastRequest,
     startStream,
+    resumeStream,
+    rerunLastRequest,
     cancelStream,
     reset,
   };

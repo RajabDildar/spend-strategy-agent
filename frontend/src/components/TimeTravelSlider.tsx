@@ -8,6 +8,7 @@ import {
   Loader2,
   Play,
   RotateCcw,
+  ShieldCheck,
   Square,
   Timer,
 } from "lucide-react";
@@ -200,6 +201,10 @@ interface TimeTravelSliderProps {
   flippedCount: number;
   budgetOverrideInput: string;
   onBudgetOverrideChange: (value: string) => void;
+  hitlEnabled: boolean;
+  onHitlEnabledChange: (enabled: boolean) => void;
+  approvalThresholdInput: string;
+  onApprovalThresholdChange: (value: string) => void;
   onAsOfChange: (nextAsOf: string) => void;
   onRunAgent: () => void;
   onCancelStream: () => void;
@@ -216,6 +221,10 @@ export function TimeTravelSlider({
   flippedCount,
   budgetOverrideInput,
   onBudgetOverrideChange,
+  hitlEnabled,
+  onHitlEnabledChange,
+  approvalThresholdInput,
+  onApprovalThresholdChange,
   onAsOfChange,
   onRunAgent,
   onCancelStream,
@@ -315,6 +324,12 @@ export function TimeTravelSlider({
   const budgetOverridden =
     !budgetInvalid &&
     Math.round(parsedBudget * 100) !== Math.round(context.request.budget_usd * 100);
+  const parsedThreshold = Number(approvalThresholdInput);
+  const thresholdInvalid =
+    hitlEnabled &&
+    (approvalThresholdInput.trim() === "" ||
+      !Number.isFinite(parsedThreshold) ||
+      parsedThreshold < 0);
 
   return (
     <section
@@ -499,6 +514,30 @@ export function TimeTravelSlider({
               Reset (${context.request.budget_usd})
             </button>
           )}
+
+          <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1 dark:border-slate-800 dark:bg-slate-950">
+            <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-300">
+              <input
+                type="checkbox"
+                checked={hitlEnabled}
+                onChange={(e) => onHitlEnabledChange(e.target.checked)}
+                disabled={isStreaming}
+                className="h-3.5 w-3.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+              />
+              <ShieldCheck className="h-3.5 w-3.5 text-amber-500" />
+              <span>Approval Gate &gt; $</span>
+            </label>
+            <input
+              type="number"
+              aria-label="HITL approval threshold in USD"
+              min={0}
+              step="10"
+              value={approvalThresholdInput}
+              onChange={(e) => onApprovalThresholdChange(e.target.value)}
+              disabled={isStreaming || !hitlEnabled}
+              className="w-20 rounded-lg border border-slate-300 bg-white px-2 py-1 font-mono text-xs text-slate-900 focus:border-indigo-500 focus:outline-none disabled:opacity-45 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+            />
+          </div>
         </div>
 
         <div className="flex items-center gap-2.5">
@@ -515,7 +554,7 @@ export function TimeTravelSlider({
             <button
               type="button"
               onClick={onRunAgent}
-              disabled={budgetInvalid || isContextLoading}
+              disabled={budgetInvalid || thresholdInvalid || isContextLoading}
               className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <Play className="h-3.5 w-3.5 fill-current" />

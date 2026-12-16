@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import time
 from collections.abc import AsyncIterator, Mapping
@@ -13,6 +14,7 @@ from typing import Any
 from uuid import uuid4
 
 from fastapi import HTTPException, status
+from langgraph.types import Command
 from pydantic import BaseModel, ValidationError
 
 from agent.graph import AgentRuntime, build_campaign_graph, format_tool_preview
@@ -21,12 +23,16 @@ from backend.api.deps import (
     ensure_dataset_ready_or_503,
     load_requests_or_503,
     validate_case_id,
+    validate_thread_id,
 )
 from backend.api.models import (
     AllocateRequest,
     AllocateResponse,
     AllocateTraceSummary,
     AllocateUsageSummary,
+    ResumeAllocationRequest,
+    ResumeAllocationResponse,
+    SSEApprovalRequiredPayload,
     SSENodeCompletedPayload,
     SSERunCompletedPayload,
     SSERunErrorPayload,
@@ -46,8 +52,21 @@ _NODE_NAME_MAP: dict[str, str] = {
     "load_context_node": "load_context",
     "agent_node": "agent",
     "verify_node": "verify",
+    "approval_gate_node": "approval_gate",
     "save_trace_node": "save_trace",
 }
+
+
+class SessionExpiredError(Exception):
+    """Raised when a checkpointed thread_id is missing (e.g. after server restart)."""
+
+    def __init__(
+        self,
+        detail: str = "Approval session expired after server restart. Please re-run the case.",
+    ) -> None:
+        super().__init__(detail)
+        self.error_code = "SESSION_EXPIRED"
+        self.detail = detail
 
 _STREAMABLE_TOOL_NAMES = frozenset(
     {
@@ -63,6 +82,7 @@ class PreparedAllocation:
     """Validated request context prepared for LangGraph execution."""
 
     run_id: str
+    thread_id: str
     case_id: str
     campaign_id: str
     default_as_of: str
@@ -71,6 +91,7 @@ class PreparedAllocation:
     default_budget_usd: float
     effective_budget_usd: float
     budget_overridden: bool
+    require_approval_above_usd: float | None
     effective_request: dict[str, Any]
     started_at: str
 
@@ -125,8 +146,10 @@ def prepare_allocation_input(
     effective_as_of = str(effective_request["as_of"])
     effective_budget_usd = float(effective_request["budget_usd"])
 
+    run_uid = uuid4().hex[:12]
     return PreparedAllocation(
-        run_id=f"run_{uuid4().hex[:12]}",
+        run_id=f"run_{run_uid}",
+        thread_id=f"thr_{run_uid}",
         case_id=case_id,
         campaign_id=str(target["campaign_id"]),
         default_as_of=default_as_of,
@@ -140,6 +163,7 @@ def prepare_allocation_input(
             req.budget_override_usd is not None
             and round(effective_budget_usd, 6) != round(default_budget_usd, 6)
         ),
+        require_approval_above_usd=req.require_approval_above_usd,
         effective_request=effective_request,
         started_at=datetime.now(timezone.utc).isoformat(),
     )
@@ -283,6 +307,25 @@ def _summarize_node_update(
             "checks": dict(verdict.get("checks") or {}),
         }
 
+    if canonical_node == "approval_gate":
+        decision = node_update.get("human_decision") or state_acc.get("human_decision")
+        feedback = node_update.get("human_feedback") or state_acc.get("human_feedback")
+        if decision == "approved":
+            msg = "Human reviewer approved the proposed allocation plan."
+        elif decision == "rejected":
+            msg = (
+                f"Human reviewer requested revision: {feedback}"
+                if feedback
+                else "Human reviewer rejected the proposed plan for revision."
+            )
+        else:
+            msg = "Completed approval_gate"
+        return {
+            "message": msg,
+            "decision": decision,
+            "feedback": feedback,
+        }
+
     if canonical_node == "save_trace":
         raw_path = node_update.get("trace_path") or state_acc.get("trace_path")
         trace_file = Path(str(raw_path)).name if raw_path else None
@@ -307,35 +350,69 @@ def _classify_error_code(exc: Exception) -> str:
     return "graph_execution_error"
 
 
-async def stream_allocation_events(
-    prepared: PreparedAllocation,
-    runtime: AgentRuntime,
+def _build_run_metrics(
+    state_acc: Mapping[str, Any],
+) -> tuple[CampaignPlan, AllocateUsageSummary, bool, int, VerifierAuditModel | None]:
+    plan_obj = CampaignPlan.model_validate(state_acc["plan"])
+    tool_calls = list(state_acc.get("tool_calls") or [])
+    fallback_used = any(
+        tc.get("tool") == "deterministic_fallback" for tc in tool_calls
+    )
+    token_events = list(state_acc.get("token_usage") or [])
+    usage_summary = summarize_token_usage(
+        token_events,
+        fallback_used=fallback_used,
+    )
+    history = list(state_acc.get("verification_history") or [])
+    retries_used = max(0, len(history) - 1)
+    verifier_raw = state_acc.get("verifier_result")
+    verifier_model = (
+        VerifierAuditModel.model_validate(verifier_raw)
+        if verifier_raw is not None
+        else None
+    )
+    return plan_obj, usage_summary, fallback_used, retries_used, verifier_model
+
+
+async def _consume_graph_stream(
+    compiled_graph: Any,
+    graph_input: Any,
     *,
-    graph: Any | None = None,
+    run_config: dict[str, Any],
+    prepared: PreparedAllocation,
+    state_acc: dict[str, Any],
+    agent_attempt: int = 0,
+    prev_tool_count: int = 0,
     state_out: dict[str, Any] | None = None,
 ) -> AsyncIterator[tuple[str, dict[str, Any]]]:
-    """Execute the campaign LangGraph via `astream` and yield `(event_type, payload)` pairs."""
-    started = SSERunStartedPayload(
-        run_id=prepared.run_id,
-        case_id=prepared.case_id,
-        as_of=prepared.effective_as_of,
-        budget_usd=prepared.effective_budget_usd,
-        timestamp=prepared.started_at,
-    )
-    yield ("run_started", started.model_dump(mode="json"))
-
-    compiled_graph = graph if graph is not None else build_campaign_graph(runtime)
-    state_acc: dict[str, Any] = {"request": dict(prepared.effective_request)}
+    """Consume LangGraph `astream` updates/custom chunks and emit SSE event pairs."""
     t_node_start = time.perf_counter()
-    agent_attempt = 0
-    prev_tool_count = 0
     custom_tools_seen_this_turn = 0
+    pending_approval_payload: dict[str, Any] | None = None
 
     try:
-        async for item in compiled_graph.astream(
-            {"request": dict(prepared.effective_request)},
-            stream_mode=["updates", "custom"],
-        ):
+        astream_fn = compiled_graph.astream
+        sig = inspect.signature(astream_fn)
+        accepts_config = (
+            "config" in sig.parameters
+            or any(
+                p.kind == inspect.Parameter.VAR_KEYWORD
+                for p in sig.parameters.values()
+            )
+        )
+        stream_iter = (
+            astream_fn(
+                graph_input,
+                config=run_config,
+                stream_mode=["updates", "custom"],
+            )
+            if accepts_config
+            else astream_fn(
+                graph_input,
+                stream_mode=["updates", "custom"],
+            )
+        )
+        async for item in stream_iter:
             if isinstance(item, tuple) and len(item) == 2:
                 mode, chunk = item
             else:
@@ -358,6 +435,49 @@ async def stream_allocation_events(
 
             for raw_node_name, raw_update in chunk.items():
                 if raw_node_name == "__interrupt__":
+                    interrupts = (
+                        raw_update
+                        if isinstance(raw_update, (list, tuple))
+                        else (raw_update,)
+                    )
+                    first_intr = interrupts[0] if interrupts else {}
+                    intr_val = getattr(first_intr, "value", first_intr)
+                    intr_dict = dict(intr_val) if isinstance(intr_val, Mapping) else {}
+                    if "plan" in intr_dict and intr_dict["plan"] is not None:
+                        state_acc["plan"] = intr_dict["plan"]
+                    plan_obj, usage_summary, fallback_used, retries_used, verifier_model = (
+                        _build_run_metrics(state_acc)
+                    )
+                    total_allocated = float(
+                        intr_dict.get(
+                            "total_allocated_usd",
+                            round(
+                                sum(a.allocation_usd for a in plan_obj.allocations_json),
+                                2,
+                            ),
+                        )
+                    )
+                    approval_payload = SSEApprovalRequiredPayload(
+                        run_id=prepared.run_id,
+                        thread_id=str(intr_dict.get("thread_id") or prepared.thread_id),
+                        case_id=prepared.case_id,
+                        as_of=prepared.effective_as_of,
+                        budget_usd=prepared.effective_budget_usd,
+                        require_approval_above_usd=intr_dict.get(
+                            "require_approval_above_usd",
+                            prepared.require_approval_above_usd,
+                        ),
+                        total_allocated_usd=total_allocated,
+                        trigger_reasons=list(intr_dict.get("trigger_reasons") or []),
+                        plan=plan_obj,
+                        verifier_result=verifier_model,
+                        usage=usage_summary,
+                        fallback_used=fallback_used,
+                        retries_used=retries_used,
+                    )
+                    if state_out is not None:
+                        state_out.update(state_acc)
+                    pending_approval_payload = approval_payload.model_dump(mode="json")
                     continue
 
                 canonical_node = _NODE_NAME_MAP.get(
@@ -433,6 +553,10 @@ async def stream_allocation_events(
                     )
                     yield ("verifier_result", verifier_payload.model_dump(mode="json"))
 
+        if pending_approval_payload is not None:
+            yield ("approval_required", pending_approval_payload)
+            return
+
         raw_plan = state_acc.get("plan")
         if raw_plan is None:
             err_payload = SSERunErrorPayload(
@@ -447,23 +571,8 @@ async def stream_allocation_events(
             yield ("run_error", err_payload.model_dump(mode="json"))
             return
 
-        plan_obj = CampaignPlan.model_validate(raw_plan)
-        tool_calls = list(state_acc.get("tool_calls") or [])
-        fallback_used = any(
-            tc.get("tool") == "deterministic_fallback" for tc in tool_calls
-        )
-        token_events = list(state_acc.get("token_usage") or [])
-        usage_summary = summarize_token_usage(
-            token_events,
-            fallback_used=fallback_used,
-        )
-        history = list(state_acc.get("verification_history") or [])
-        retries_used = max(0, len(history) - 1)
-        verifier_raw = state_acc.get("verifier_result")
-        verifier_model = (
-            VerifierAuditModel.model_validate(verifier_raw)
-            if verifier_raw is not None
-            else None
+        plan_obj, usage_summary, fallback_used, retries_used, verifier_model = (
+            _build_run_metrics(state_acc)
         )
 
         if state_out is not None:
@@ -492,17 +601,165 @@ async def stream_allocation_events(
         yield ("run_error", err_payload.model_dump(mode="json"))
 
 
+async def stream_allocation_events(
+    prepared: PreparedAllocation,
+    runtime: AgentRuntime,
+    *,
+    graph: Any | None = None,
+    checkpointer: Any | None = None,
+    state_out: dict[str, Any] | None = None,
+) -> AsyncIterator[tuple[str, dict[str, Any]]]:
+    """Execute the campaign LangGraph via `astream` and yield `(event_type, payload)` pairs."""
+    started = SSERunStartedPayload(
+        run_id=prepared.run_id,
+        case_id=prepared.case_id,
+        as_of=prepared.effective_as_of,
+        budget_usd=prepared.effective_budget_usd,
+        timestamp=prepared.started_at,
+    )
+    yield ("run_started", started.model_dump(mode="json"))
+
+    compiled_graph = (
+        graph
+        if graph is not None
+        else build_campaign_graph(runtime, checkpointer=checkpointer)
+    )
+    state_acc: dict[str, Any] = {
+        "request": dict(prepared.effective_request),
+        "thread_id": prepared.thread_id,
+        "require_approval_above_usd": prepared.require_approval_above_usd,
+    }
+    initial_input = dict(state_acc)
+    run_config = {"configurable": {"thread_id": prepared.thread_id}}
+
+    async for event_type, payload in _consume_graph_stream(
+        compiled_graph,
+        initial_input,
+        run_config=run_config,
+        prepared=prepared,
+        state_acc=state_acc,
+        state_out=state_out,
+    ):
+        yield (event_type, payload)
+
+
+async def prepare_resume_state(
+    thread_id: str,
+    runtime: AgentRuntime,
+    *,
+    checkpointer: Any | None = None,
+    graph: Any | None = None,
+) -> tuple[Any, PreparedAllocation, dict[str, Any]]:
+    """Load an interrupted LangGraph checkpoint by thread_id or raise SessionExpiredError."""
+    clean_thread_id = validate_thread_id(thread_id)
+    compiled_graph = (
+        graph
+        if graph is not None
+        else build_campaign_graph(runtime, checkpointer=checkpointer)
+    )
+    run_config = {"configurable": {"thread_id": clean_thread_id}}
+    snapshot = await compiled_graph.aget_state(run_config)
+    if snapshot is None or not getattr(snapshot, "values", None) or getattr(snapshot, "created_at", None) is None:
+        raise SessionExpiredError()
+
+    has_pending_interrupt = bool(getattr(snapshot, "next", ())) or any(
+        getattr(task, "interrupts", None)
+        for task in (getattr(snapshot, "tasks", None) or ())
+    )
+    if not has_pending_interrupt:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Approval session {clean_thread_id!r} has already finalized.",
+        )
+
+    values = dict(snapshot.values)
+    req_data = dict(values.get("request") or {})
+    case_id = str(req_data.get("case_id") or "")
+    effective_as_of = str(req_data.get("as_of") or "")
+    effective_budget_usd = float(req_data.get("budget_usd") or 0.0)
+    threshold_raw = values.get("require_approval_above_usd")
+    prepared = PreparedAllocation(
+        run_id=f"run_{uuid4().hex[:12]}",
+        thread_id=clean_thread_id,
+        case_id=case_id,
+        campaign_id=str(req_data.get("campaign_id") or ""),
+        default_as_of=effective_as_of,
+        effective_as_of=effective_as_of,
+        as_of_overridden=False,
+        default_budget_usd=effective_budget_usd,
+        effective_budget_usd=effective_budget_usd,
+        budget_overridden=False,
+        require_approval_above_usd=(
+            float(threshold_raw) if threshold_raw is not None else None
+        ),
+        effective_request=req_data,
+        started_at=datetime.now(timezone.utc).isoformat(),
+    )
+    return compiled_graph, prepared, values
+
+
+async def stream_resume_events(
+    compiled_graph: Any,
+    prepared: PreparedAllocation,
+    initial_snapshot_values: dict[str, Any],
+    decision: ResumeAllocationRequest,
+    *,
+    state_out: dict[str, Any] | None = None,
+) -> AsyncIterator[tuple[str, dict[str, Any]]]:
+    """Resume an interrupted LangGraph execution via Command(resume=...) and yield SSE events."""
+    state_acc = dict(initial_snapshot_values)
+    prev_tool_count = len(state_acc.get("tool_calls") or [])
+    agent_attempt = len(state_acc.get("verification_history") or [])
+    run_config = {"configurable": {"thread_id": prepared.thread_id}}
+    resume_cmd = Command(
+        resume={
+            "approved": decision.approved,
+            "feedback": decision.feedback,
+        }
+    )
+
+    async for event_type, payload in _consume_graph_stream(
+        compiled_graph,
+        resume_cmd,
+        run_config=run_config,
+        prepared=prepared,
+        state_acc=state_acc,
+        agent_attempt=agent_attempt,
+        prev_tool_count=prev_tool_count,
+        state_out=state_out,
+    ):
+        yield (event_type, payload)
+
+
 async def iter_sse_frames(
     prepared: PreparedAllocation,
     runtime: AgentRuntime,
     *,
     graph: Any | None = None,
+    checkpointer: Any | None = None,
 ) -> AsyncIterator[str]:
     """Yield formatted `event: ...\\ndata: ...\\n\\n` SSE frames for StreamingResponse."""
     async for event_type, payload in stream_allocation_events(
         prepared,
         runtime,
         graph=graph,
+        checkpointer=checkpointer,
+    ):
+        yield format_sse_event(event_type, payload)
+
+
+async def iter_resume_sse_frames(
+    compiled_graph: Any,
+    prepared: PreparedAllocation,
+    initial_snapshot_values: dict[str, Any],
+    decision: ResumeAllocationRequest,
+) -> AsyncIterator[str]:
+    """Yield formatted SSE frames while resuming an interrupted LangGraph thread."""
+    async for event_type, payload in stream_resume_events(
+        compiled_graph,
+        prepared,
+        initial_snapshot_values,
+        decision,
     ):
         yield format_sse_event(event_type, payload)
 
@@ -521,40 +778,12 @@ def _read_trace_saved_at(trace_path_str: str | None) -> str | None:
         return None
 
 
-async def run_allocation_sync(
+def _build_trace_summary(
     prepared: PreparedAllocation,
-    runtime: AgentRuntime,
-    *,
-    graph: Any | None = None,
-) -> AllocateResponse:
-    """Execute the LangGraph allocation pipeline and return the final AllocateResponse."""
-    state_out: dict[str, Any] = {}
-    completed_payload: dict[str, Any] | None = None
-    error_payload: dict[str, Any] | None = None
-
-    async for event_type, payload in stream_allocation_events(
-        prepared,
-        runtime,
-        graph=graph,
-        state_out=state_out,
-    ):
-        if event_type == "run_completed":
-            completed_payload = payload
-        elif event_type == "run_error":
-            error_payload = payload
-
-    if error_payload is not None:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"[{error_payload.get('error_code', 'run_error')}] {error_payload.get('message', 'Allocation failed')}",
-        )
-
-    if completed_payload is None:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Allocation stream terminated without completion for {prepared.case_id!r}.",
-        )
-
+    state_out: Mapping[str, Any],
+    completed_payload: Mapping[str, Any],
+    saved_at: str | None,
+) -> AllocateTraceSummary:
     tool_calls = list(state_out.get("tool_calls") or [])
     history_raw = list(state_out.get("verification_history") or [])
     history = [VerifierAuditModel.model_validate(item) for item in history_raw]
@@ -567,9 +796,7 @@ async def run_allocation_sync(
     }
     verifier_model = VerifierAuditModel.model_validate(verifier_raw)
     trace_path_str = state_out.get("trace_path")
-    saved_at = await asyncio.to_thread(_read_trace_saved_at, trace_path_str)
-
-    trace_summary = AllocateTraceSummary(
+    return AllocateTraceSummary(
         run_id=prepared.run_id,
         case_id=prepared.case_id,
         campaign_id=prepared.campaign_id,
@@ -589,6 +816,59 @@ async def run_allocation_sync(
         trace_file=Path(str(trace_path_str)).name if trace_path_str else None,
     )
 
+
+async def run_allocation_sync(
+    prepared: PreparedAllocation,
+    runtime: AgentRuntime,
+    *,
+    graph: Any | None = None,
+    checkpointer: Any | None = None,
+) -> AllocateResponse:
+    """Execute the LangGraph allocation pipeline and return the final AllocateResponse."""
+    state_out: dict[str, Any] = {}
+    completed_payload: dict[str, Any] | None = None
+    approval_payload: dict[str, Any] | None = None
+    error_payload: dict[str, Any] | None = None
+
+    async for event_type, payload in stream_allocation_events(
+        prepared,
+        runtime,
+        graph=graph,
+        checkpointer=checkpointer,
+        state_out=state_out,
+    ):
+        if event_type == "run_completed":
+            completed_payload = payload
+        elif event_type == "approval_required":
+            approval_payload = payload
+        elif event_type == "run_error":
+            error_payload = payload
+
+    if approval_payload is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"Allocation paused for human approval (thread_id={approval_payload.get('thread_id')}). "
+                "Use POST /api/v1/allocate/stream and POST /api/v1/allocate/{thread_id}/resume."
+            ),
+        )
+
+    if error_payload is not None:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"[{error_payload.get('error_code', 'run_error')}] {error_payload.get('message', 'Allocation failed')}",
+        )
+
+    if completed_payload is None:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Allocation stream terminated without completion for {prepared.case_id!r}.",
+        )
+
+    trace_path_str = state_out.get("trace_path")
+    saved_at = await asyncio.to_thread(_read_trace_saved_at, trace_path_str)
+    trace_summary = _build_trace_summary(prepared, state_out, completed_payload, saved_at)
+
     return AllocateResponse(
         run_id=prepared.run_id,
         case_id=prepared.case_id,
@@ -596,4 +876,73 @@ async def run_allocation_sync(
         usage=AllocateUsageSummary.model_validate(completed_payload["usage"]),
         fallback_used=bool(completed_payload["fallback_used"]),
         trace_summary=trace_summary,
+    )
+
+
+async def run_resume_sync(
+    compiled_graph: Any,
+    prepared: PreparedAllocation,
+    initial_snapshot_values: dict[str, Any],
+    decision: ResumeAllocationRequest,
+) -> ResumeAllocationResponse:
+    """Resume an interrupted LangGraph thread synchronously and return JSON."""
+    state_out: dict[str, Any] = {}
+    completed_payload: dict[str, Any] | None = None
+    approval_payload: dict[str, Any] | None = None
+    error_payload: dict[str, Any] | None = None
+
+    async for event_type, payload in stream_resume_events(
+        compiled_graph,
+        prepared,
+        initial_snapshot_values,
+        decision,
+        state_out=state_out,
+    ):
+        if event_type == "run_completed":
+            completed_payload = payload
+        elif event_type == "approval_required":
+            approval_payload = payload
+        elif event_type == "run_error":
+            error_payload = payload
+
+    if error_payload is not None:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"[{error_payload.get('error_code', 'run_error')}] {error_payload.get('message', 'Resume failed')}",
+        )
+
+    if approval_payload is not None:
+        approval_model = SSEApprovalRequiredPayload.model_validate(approval_payload)
+        return ResumeAllocationResponse(
+            status="approval_required",
+            thread_id=prepared.thread_id,
+            run_id=prepared.run_id,
+            case_id=prepared.case_id,
+            plan=approval_model.plan,
+            usage=approval_model.usage,
+            fallback_used=approval_model.fallback_used,
+            trace_summary=None,
+            approval_required=approval_model,
+        )
+
+    if completed_payload is None:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Resume stream terminated without completion for {prepared.thread_id!r}.",
+        )
+
+    trace_path_str = state_out.get("trace_path")
+    saved_at = await asyncio.to_thread(_read_trace_saved_at, trace_path_str)
+    trace_summary = _build_trace_summary(prepared, state_out, completed_payload, saved_at)
+
+    return ResumeAllocationResponse(
+        status="completed",
+        thread_id=prepared.thread_id,
+        run_id=prepared.run_id,
+        case_id=prepared.case_id,
+        plan=CampaignPlan.model_validate(completed_payload["plan"]),
+        usage=AllocateUsageSummary.model_validate(completed_payload["usage"]),
+        fallback_used=bool(completed_payload["fallback_used"]),
+        trace_summary=trace_summary,
+        approval_required=None,
     )

@@ -25,10 +25,18 @@ import type {
   VerifierAuditModel,
 } from "@/lib/api";
 
-const PIPELINE_STAGES = [
+const BASE_PIPELINE_STAGES = [
   { id: "load_context", label: "load_context" },
   { id: "agent", label: "agent" },
   { id: "verify", label: "verify" },
+  { id: "save_trace", label: "save_trace" },
+] as const;
+
+const HITL_PIPELINE_STAGES = [
+  { id: "load_context", label: "load_context" },
+  { id: "agent", label: "agent" },
+  { id: "verify", label: "verify" },
+  { id: "approval_gate", label: "approval_gate" },
   { id: "save_trace", label: "save_trace" },
 ] as const;
 
@@ -68,6 +76,7 @@ interface LiveTraceStreamProps {
   retriesUsed: number;
   errorMessage: string | null;
   savedTrace: TraceResponse | null;
+  onOpenApprovalModal?: () => void;
 }
 
 export function LiveTraceStream({
@@ -80,8 +89,18 @@ export function LiveTraceStream({
   retriesUsed,
   errorMessage,
   savedTrace,
+  onOpenApprovalModal,
 }: LiveTraceStreamProps) {
   const showingSavedTrace = streamStatus === "idle" && timeline.length === 0 && savedTrace !== null;
+  const hasHitlEvents =
+    streamStatus === "approval_required" ||
+    activeNode === "approval_gate" ||
+    timeline.some(
+      (entry) =>
+        entry.kind === "approval_required" ||
+        (entry.kind === "node_completed" && entry.payload.node === "approval_gate"),
+    );
+  const pipelineStages = hasHitlEvents ? HITL_PIPELINE_STAGES : BASE_PIPELINE_STAGES;
 
   const completedNodes = new Set<string>();
   for (const entry of timeline) {
@@ -90,7 +109,7 @@ export function LiveTraceStream({
     }
   }
   if (showingSavedTrace) {
-    for (const s of PIPELINE_STAGES) {
+    for (const s of BASE_PIPELINE_STAGES) {
       completedNodes.add(s.id);
     }
   }
@@ -125,6 +144,12 @@ export function LiveTraceStream({
             <span className="inline-flex items-center gap-1 rounded-full border border-indigo-300 bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700 dark:border-indigo-500/40 dark:bg-indigo-950/70 dark:text-indigo-300">
               <Loader2 className="h-3 w-3 animate-spin" />
               Streaming SSE
+            </span>
+          )}
+          {streamStatus === "approval_required" && (
+            <span className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:border-amber-500/40 dark:bg-amber-950/70 dark:text-amber-200">
+              <ShieldAlert className="h-3 w-3" />
+              Awaiting Approval
             </span>
           )}
           {streamStatus === "completed" && (
@@ -163,23 +188,34 @@ export function LiveTraceStream({
       </div>
 
       {/* Stage Stepper */}
-      <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
-        {PIPELINE_STAGES.map((stage) => {
-          const isActive = streamStatus === "streaming" && activeNode === stage.id;
-          const isDone = completedNodes.has(stage.id);
+      <div
+        className={`mt-4 grid grid-cols-2 gap-2 ${
+          pipelineStages.length === 5 ? "sm:grid-cols-5" : "sm:grid-cols-4"
+        }`}
+      >
+        {pipelineStages.map((stage) => {
+          const isPausedAtGate =
+            streamStatus === "approval_required" && stage.id === "approval_gate";
+          const isActive =
+            (streamStatus === "streaming" && activeNode === stage.id) || isPausedAtGate;
+          const isDone = !isPausedAtGate && completedNodes.has(stage.id);
           return (
             <div
               key={stage.id}
               className={`flex items-center justify-between rounded-xl border px-3 py-2 text-xs font-medium transition ${
-                isActive
-                  ? "border-indigo-500 bg-indigo-50 text-indigo-900 shadow-xs dark:border-indigo-400 dark:bg-indigo-950/70 dark:text-indigo-200"
-                  : isDone
-                    ? "border-emerald-300/80 bg-emerald-50/80 text-emerald-900 dark:border-emerald-500/40 dark:bg-emerald-950/40 dark:text-emerald-200"
-                    : "border-slate-200 bg-slate-50 text-slate-500 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-400"
+                isPausedAtGate
+                  ? "border-amber-500 bg-amber-50 text-amber-900 shadow-xs dark:border-amber-400 dark:bg-amber-950/60 dark:text-amber-200"
+                  : isActive
+                    ? "border-indigo-500 bg-indigo-50 text-indigo-900 shadow-xs dark:border-indigo-400 dark:bg-indigo-950/70 dark:text-indigo-200"
+                    : isDone
+                      ? "border-emerald-300/80 bg-emerald-50/80 text-emerald-900 dark:border-emerald-500/40 dark:bg-emerald-950/40 dark:text-emerald-200"
+                      : "border-slate-200 bg-slate-50 text-slate-500 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-400"
               }`}
             >
               <span className="font-mono">{stage.label}</span>
-              {isActive ? (
+              {isPausedAtGate ? (
+                <ShieldAlert className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
+              ) : isActive ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-600 dark:text-indigo-400" />
               ) : isDone ? (
                 <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
@@ -364,6 +400,49 @@ export function LiveTraceStream({
                     <ul className="mt-2 list-disc space-y-0.5 pl-5 text-[11px] text-rose-800 dark:text-rose-200">
                       {entry.payload.errors.map((err, idx) => (
                         <li key={idx}>{err}</li>
+                      ))}
+                    </ul>
+                  )}
+                  <RawJsonToggle payload={entry.payload} />
+                </li>
+              );
+            }
+
+            if (entry.kind === "approval_required") {
+              return (
+                <li
+                  key={entry.id}
+                  className="rounded-xl border border-amber-300 bg-amber-50/80 p-3 text-xs dark:border-amber-500/40 dark:bg-amber-950/40"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 font-semibold text-amber-900 dark:text-amber-200">
+                      <ShieldAlert className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+                      approval_required ·{" "}
+                      <code className="font-mono">{entry.payload.thread_id}</code>
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono text-[11px] text-amber-800 dark:text-amber-300">
+                        allocated=${entry.payload.total_allocated_usd}
+                        {entry.payload.require_approval_above_usd !== null &&
+                        entry.payload.require_approval_above_usd !== undefined
+                          ? ` > $${entry.payload.require_approval_above_usd}`
+                          : ""}
+                      </span>
+                      {streamStatus === "approval_required" && onOpenApprovalModal && (
+                        <button
+                          type="button"
+                          onClick={onOpenApprovalModal}
+                          className="rounded-lg bg-amber-600 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-amber-700"
+                        >
+                          Review &amp; Decide
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {entry.payload.trigger_reasons.length > 0 && (
+                    <ul className="mt-1.5 list-disc space-y-0.5 pl-5 text-[11px] text-amber-900 dark:text-amber-200">
+                      {entry.payload.trigger_reasons.map((r, i) => (
+                        <li key={i}>{r}</li>
                       ))}
                     </ul>
                   )}

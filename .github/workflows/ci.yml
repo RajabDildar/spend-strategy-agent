@@ -45,3 +45,6 @@ jobs:
 
       - name: Run custom media upload and safe serving API tests
         run: python3 tests/test_api_media.py
+
+      - name: Run HITL approval gate and SQLite checkpoint API tests
+        run: python3 tests/test_api_hitl.py

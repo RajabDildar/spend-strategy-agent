@@ -13,9 +13,11 @@ import {
   Clock,
   DollarSign,
   Lock,
+  ShieldAlert,
   Target,
 } from "lucide-react";
 import { AllocationChart } from "@/components/AllocationChart";
+import { ApprovalGateModal } from "@/components/ApprovalGateModal";
 import { CreativeInspector } from "@/components/CreativeInspector";
 import {
   MeetsLimitPill,
@@ -71,6 +73,9 @@ export default function CaseWorkbenchPage() {
   const [savedTrace, setSavedTrace] = useState<TraceResponse | null>(null);
   const [selectedAsOf, setSelectedAsOf] = useState<string>("");
   const [budgetOverrideInput, setBudgetOverrideInput] = useState<string>("");
+  const [hitlEnabled, setHitlEnabled] = useState(false);
+  const [approvalThresholdInput, setApprovalThresholdInput] = useState<string>("100");
+  const [approvalModalOpen, setApprovalModalOpen] = useState(false);
   const [prevStatuses, setPrevStatuses] = useState<Map<string, PlacementStatusSnapshot>>(
     new Map(),
   );
@@ -98,6 +103,14 @@ export default function CaseWorkbenchPage() {
   const stream = useAllocateStream(() => {
     void refreshSavedTrace();
   });
+
+  useEffect(() => {
+    if (stream.pendingApproval) {
+      setApprovalModalOpen(true);
+    } else {
+      setApprovalModalOpen(false);
+    }
+  }, [stream.pendingApproval]);
 
   // Initial load of baseline CaseContext + optional persisted Trace
   useEffect(() => {
@@ -210,13 +223,27 @@ export default function CaseWorkbenchPage() {
       Math.round(parsedBudget * 100) !== Math.round(context.request.budget_usd * 100);
     const hasAsOfOverride =
       Boolean(selectedAsOf) && selectedAsOf !== context.default_as_of;
+    const parsedThreshold = Number(approvalThresholdInput);
+    const thresholdValue =
+      hitlEnabled && Number.isFinite(parsedThreshold) && parsedThreshold >= 0
+        ? parsedThreshold
+        : null;
 
     void stream.startStream({
       case_id: caseId,
       as_of_override: hasAsOfOverride ? selectedAsOf : null,
       budget_override_usd: hasBudgetOverride ? parsedBudget : null,
+      require_approval_above_usd: thresholdValue,
     });
-  }, [caseId, context, selectedAsOf, budgetOverrideInput, stream]);
+  }, [
+    caseId,
+    context,
+    selectedAsOf,
+    budgetOverrideInput,
+    hitlEnabled,
+    approvalThresholdInput,
+    stream,
+  ]);
 
   const flippedPlacements = useMemo(() => {
     const flips = new Map<
@@ -399,6 +426,10 @@ export default function CaseWorkbenchPage() {
         flippedCount={flippedPlacements.size}
         budgetOverrideInput={budgetOverrideInput}
         onBudgetOverrideChange={setBudgetOverrideInput}
+        hitlEnabled={hitlEnabled}
+        onHitlEnabledChange={setHitlEnabled}
+        approvalThresholdInput={approvalThresholdInput}
+        onApprovalThresholdChange={setApprovalThresholdInput}
         onAsOfChange={(nextDate) => void handleAsOfChange(nextDate)}
         onRunAgent={handleRunAgent}
         onCancelStream={stream.cancelStream}
@@ -406,6 +437,34 @@ export default function CaseWorkbenchPage() {
         rateLimitInfo={stream.rateLimitInfo}
         retryCountdownSeconds={stream.retryCountdownSeconds}
       />
+
+      {/* Persistent Pending Approval Banner when Modal is Minimized */}
+      {stream.status === "approval_required" && stream.pendingApproval && !approvalModalOpen && (
+        <div
+          role="status"
+          className="flex flex-col gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950 sm:flex-row sm:items-center sm:justify-between dark:border-amber-500/40 dark:bg-amber-950/50 dark:text-amber-200"
+        >
+          <div className="flex items-start gap-2.5">
+            <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+            <div>
+              <p className="font-semibold">
+                Human Approval Gate Paused ({stream.pendingApproval.thread_id})
+              </p>
+              <p className="mt-0.5 opacity-90">
+                Proposed spend ${stream.pendingApproval.total_allocated_usd} requires review before
+                saving the trace.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setApprovalModalOpen(true)}
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-amber-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-amber-700"
+          >
+            Review &amp; Approve
+          </button>
+        </div>
+      )}
 
       {/* Live Cutoff Metrics & Guardrail State Table */}
       <section
@@ -597,6 +656,7 @@ export default function CaseWorkbenchPage() {
         retriesUsed={stream.retriesUsed}
         errorMessage={stream.errorMessage}
         savedTrace={savedTrace}
+        onOpenApprovalModal={() => setApprovalModalOpen(true)}
       />
 
       {/* Hero Feature 3: Budget & Guardrail Visualizer */}
@@ -611,6 +671,23 @@ export default function CaseWorkbenchPage() {
         context={context}
         trace={savedTrace}
         recommendations={activePlan?.creative_recommendations_json ?? []}
+      />
+
+      {/* HITL Approval Gate Modal */}
+      <ApprovalGateModal
+        approval={stream.pendingApproval}
+        open={approvalModalOpen}
+        context={context}
+        isResuming={stream.isResuming}
+        resumeError={stream.resumeError}
+        onApprove={(threadId, feedback) =>
+          void stream.resumeStream(threadId, { approved: true, feedback })
+        }
+        onReject={(threadId, feedback) =>
+          void stream.resumeStream(threadId, { approved: false, feedback })
+        }
+        onRerunCase={() => void stream.rerunLastRequest()}
+        onClose={() => setApprovalModalOpen(false)}
       />
     </div>
   );

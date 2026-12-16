@@ -10,13 +10,14 @@ import time
 from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, TypedDict
+from typing import Any, Literal, TypedDict
 
 import httpx
 from dotenv import load_dotenv
 from google import genai
 from google.genai import errors, types
 from langgraph.graph import END, START, StateGraph
+from langgraph.types import interrupt
 from pydantic import ValidationError
 
 try:
@@ -351,6 +352,11 @@ class AgentState(TypedDict, total=False):
     verification_errors: list[str]
     retries: int
     trace_path: str
+    thread_id: str
+    require_approval_above_usd: float | None
+    human_decision: Literal["approved", "rejected"] | None
+    human_feedback: str | None
+    human_approval: dict[str, Any] | None
 
 
 class AgentRuntime:
@@ -969,7 +975,33 @@ def _build_verify_retry_prompt(ver_errors: list[str]) -> str:
     )
 
 
-def build_campaign_graph(runtime: AgentRuntime) -> Any:
+def _evaluate_hitl_triggers(state: AgentState) -> tuple[float, list[str]]:
+    """Compute total allocated USD and human-approval trigger reasons."""
+    plan = state.get("plan") or {}
+    total_allocated = round(
+        sum(float(a.get("allocation_usd", 0) or 0) for a in (plan.get("allocations_json") or [])),
+        2,
+    )
+    threshold = state.get("require_approval_above_usd")
+    verdict = state.get("verifier_result") or {}
+    warnings = list(verdict.get("warnings") or [])
+    reasons: list[str] = []
+    if threshold is not None and total_allocated > float(threshold) + 1e-9:
+        reasons.append(
+            f"Total allocated spend (${total_allocated:.2f}) exceeds approval threshold (${float(threshold):.2f})."
+        )
+    if warnings:
+        reasons.append(
+            f"Verifier flagged {len(warnings)} warning(s): " + "; ".join(str(w) for w in warnings)
+        )
+    return total_allocated, reasons
+
+
+def build_campaign_graph(
+    runtime: AgentRuntime,
+    *,
+    checkpointer: Any | None = None,
+) -> Any:
     """Construct and compile the LangGraph StateGraph."""
 
     def load_context_node(state: AgentState) -> dict[str, Any]:
@@ -987,6 +1019,9 @@ def build_campaign_graph(runtime: AgentRuntime) -> Any:
             "verification_history": [],
             "verification_errors": [],
             "retries": 0,
+            "human_decision": None,
+            "human_feedback": None,
+            "human_approval": None,
         }
 
     def agent_node(state: AgentState) -> dict[str, Any]:
@@ -1008,6 +1043,11 @@ def build_campaign_graph(runtime: AgentRuntime) -> Any:
             "Emit the final, strictly valid CampaignPlan JSON object matching all schema rules."
         )
 
+        human_rejected = (
+            state.get("human_decision") == "rejected"
+            and bool(state.get("human_feedback"))
+        )
+
         try:
             if retries > 0 and ver_errors:
                 messages.append(
@@ -1016,6 +1056,10 @@ def build_campaign_graph(runtime: AgentRuntime) -> Any:
                         parts=[types.Part.from_text(text=_build_verify_retry_prompt(ver_errors))],
                     )
                 )
+            elif human_rejected:
+                # Human feedback message was appended by approval_gate_node;
+                # skip tool re-routing and regenerate the structured plan directly.
+                pass
             elif use_legacy_call_gemini:
                 # Phase 1: Lightweight tool-routing loop using compact ~700-token summary
                 tool_messages: list[Any] = [
@@ -1238,6 +1282,8 @@ def build_campaign_graph(runtime: AgentRuntime) -> Any:
             "token_usage": token_log,
             "plan": parsed_plan,
             "csv_row": csv_row,
+            "human_decision": None,
+            "human_feedback": None,
         }
 
     def verify_node(state: AgentState) -> dict[str, Any]:
@@ -1258,11 +1304,92 @@ def build_campaign_graph(runtime: AgentRuntime) -> Any:
 
     def route_after_verify(state: AgentState) -> str:
         verdict = state["verifier_result"]
-        if verdict["passed"]:
-            return "save_trace_node"
-        if int(state.get("retries", 0)) <= runtime.max_verify_retries:
+        if not verdict["passed"] and int(state.get("retries", 0)) <= runtime.max_verify_retries:
             return "agent_node"
+        if checkpointer is not None and state.get("require_approval_above_usd") is not None:
+            _, trigger_reasons = _evaluate_hitl_triggers(state)
+            if trigger_reasons:
+                return "approval_gate_node"
         return "save_trace_node"
+
+    def approval_gate_node(state: AgentState) -> dict[str, Any]:
+        ctx = state["case_context"]
+        case_id = ctx["request"]["case_id"]
+        total_allocated, trigger_reasons = _evaluate_hitl_triggers(state)
+        decision = interrupt(
+            {
+                "thread_id": state.get("thread_id") or "",
+                "case_id": case_id,
+                "total_allocated_usd": total_allocated,
+                "require_approval_above_usd": state.get("require_approval_above_usd"),
+                "trigger_reasons": trigger_reasons,
+                "plan": state["plan"],
+                "verifier_result": state.get("verifier_result"),
+            }
+        )
+        if isinstance(decision, dict):
+            approved = bool(decision.get("approved", False))
+            raw_fb = decision.get("feedback")
+            feedback_text = (
+                str(raw_fb).strip()
+                if raw_fb is not None and str(raw_fb).strip()
+                else None
+            )
+        else:
+            approved = bool(decision)
+            feedback_text = None
+
+        decided_at = datetime.now(timezone.utc).isoformat()
+        if approved:
+            return {
+                "human_decision": "approved",
+                "human_feedback": feedback_text,
+                "human_approval": {
+                    "decision": "approved",
+                    "feedback": feedback_text,
+                    "decided_at": decided_at,
+                    "trigger_reasons": trigger_reasons,
+                },
+            }
+
+        effective_feedback = (
+            feedback_text
+            or "Human reviewer rejected the proposed plan. Revise allocations and rationale accordingly."
+        )
+        messages = list(state.get("messages", []))
+        messages.append(
+            types.Content(
+                role="user",
+                parts=[
+                    types.Part.from_text(
+                        text=(
+                            "Human reviewer rejected the proposed CampaignPlan with feedback:\n"
+                            f"{effective_feedback}\n\n"
+                            "Revise the CampaignPlan to address this feedback while satisfying all "
+                            "temporal cutoffs, spend caps, secondary guardrails, and budget reconciliation."
+                        )
+                    )
+                ],
+            )
+        )
+        return {
+            "messages": messages,
+            "human_decision": "rejected",
+            "human_feedback": effective_feedback,
+            "human_approval": {
+                "decision": "rejected",
+                "feedback": effective_feedback,
+                "decided_at": decided_at,
+                "trigger_reasons": trigger_reasons,
+            },
+            "retries": 0,
+            "verification_errors": [],
+        }
+
+    def route_after_approval(state: AgentState) -> str:
+        if state.get("human_decision") == "approved":
+            return "save_trace_node"
+        return "agent_node"
 
     def save_trace_node(state: AgentState) -> dict[str, Any]:
         ctx = state["case_context"]
@@ -1270,7 +1397,7 @@ def build_campaign_graph(runtime: AgentRuntime) -> Any:
         case_id = req["case_id"]
         token_events = state.get("token_usage", [])
 
-        trace_payload = {
+        trace_payload: dict[str, Any] = {
             "case_id": case_id,
             "campaign_id": req["campaign_id"],
             "as_of": req["as_of"],
@@ -1316,6 +1443,8 @@ def build_campaign_graph(runtime: AgentRuntime) -> Any:
                 ),
             },
         }
+        if state.get("human_approval") is not None:
+            trace_payload["human_approval"] = state["human_approval"]
         trace_path = runtime.traces_dir / f"{case_id}.json"
         trace_path.write_text(
             json.dumps(trace_payload, indent=2, ensure_ascii=False) + "\n",
@@ -1327,6 +1456,7 @@ def build_campaign_graph(runtime: AgentRuntime) -> Any:
     builder.add_node("load_context_node", load_context_node)
     builder.add_node("agent_node", agent_node)
     builder.add_node("verify_node", verify_node)
+    builder.add_node("approval_gate_node", approval_gate_node)
     builder.add_node("save_trace_node", save_trace_node)
 
     builder.add_edge(START, "load_context_node")
@@ -1337,12 +1467,21 @@ def build_campaign_graph(runtime: AgentRuntime) -> Any:
         route_after_verify,
         {
             "agent_node": "agent_node",
+            "approval_gate_node": "approval_gate_node",
             "save_trace_node": "save_trace_node",
+        },
+    )
+    builder.add_conditional_edges(
+        "approval_gate_node",
+        route_after_approval,
+        {
+            "save_trace_node": "save_trace_node",
+            "agent_node": "agent_node",
         },
     )
     builder.add_edge("save_trace_node", END)
 
-    return builder.compile()
+    return builder.compile(checkpointer=checkpointer)
 
 
 def run_case_agent(

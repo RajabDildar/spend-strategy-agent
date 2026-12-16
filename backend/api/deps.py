@@ -8,6 +8,7 @@ import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from dotenv import load_dotenv
 from fastapi import Depends, HTTPException, Request, status
@@ -17,6 +18,9 @@ from backend.services.llm_provider import StructuredLLMClient
 from tools.db_tools import DatasetStore, load_marketing_requests
 from tools.media_inspector import MediaInspector
 from tools.usage_tracker import UsageTracker
+
+if TYPE_CHECKING:
+    from backend.services.checkpoint_store import AsyncCompatibleSqliteSaver
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 _SAFE_CASE_ID_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
@@ -124,6 +128,26 @@ class BackendState:
         self.settings = settings
         self.store = DatasetStore(dataset_dir=settings.dataset_dir)
         self.usage_tracker = UsageTracker(log_path=settings.usage_log_path)
+        self.checkpoint_db_path = (settings.traces_dir / "checkpoints.sqlite").resolve()
+        self._checkpointer: AsyncCompatibleSqliteSaver | None = None
+
+    def get_checkpointer(self) -> AsyncCompatibleSqliteSaver:
+        from backend.services.checkpoint_store import create_sqlite_checkpointer
+
+        if self._checkpointer is not None and not self.checkpoint_db_path.is_file():
+            self._checkpointer.close()
+            self._checkpointer = None
+        if self._checkpointer is None:
+            self._checkpointer = create_sqlite_checkpointer(
+                self.checkpoint_db_path,
+                dataset_dir=self.settings.dataset_dir,
+            )
+        return self._checkpointer
+
+    def close(self) -> None:
+        if self._checkpointer is not None:
+            self._checkpointer.close()
+            self._checkpointer = None
 
 
 def build_backend_state(settings: AppSettings | None = None) -> BackendState:
@@ -157,6 +181,12 @@ def get_usage_tracker(
     backend: BackendState = Depends(get_backend_state),
 ) -> UsageTracker:
     return backend.usage_tracker
+
+
+def get_checkpointer(
+    backend: BackendState = Depends(get_backend_state),
+) -> AsyncCompatibleSqliteSaver:
+    return backend.get_checkpointer()
 
 
 def check_dataset_availability(dataset_dir: Path) -> tuple[bool, list[str], list[str]]:
@@ -215,6 +245,22 @@ def validate_case_id(case_id: str) -> str:
             detail=f"Invalid case_id format: {case_id!r}",
         )
     return case_id
+
+
+def validate_thread_id(thread_id: str) -> str:
+    """Validate thread_id contains only safe identifier characters."""
+    if (
+        not thread_id
+        or len(thread_id) > 128
+        or not _SAFE_CASE_ID_RE.fullmatch(thread_id)
+        or ".." in thread_id
+        or thread_id.startswith(".")
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Invalid thread_id format: {thread_id!r}",
+        )
+    return thread_id
 
 
 def create_agent_runtime(

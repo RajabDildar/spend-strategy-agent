@@ -422,6 +422,14 @@ class AllocateRequest(BaseModel):
         le=5,
         description="Optional override for maximum deterministic verifier retries",
     )
+    require_approval_above_usd: float | None = Field(
+        default=None,
+        ge=0.0,
+        description=(
+            "Optional spend threshold in USD; pause before saving trace for human approval "
+            "when total allocated spend exceeds this amount or verifier warnings occur."
+        ),
+    )
 
     @field_validator("case_id")
     @classmethod
@@ -431,11 +439,11 @@ class AllocateRequest(BaseModel):
             raise ValueError("case_id must be a non-empty string")
         return cleaned
 
-    @field_validator("budget_override_usd")
+    @field_validator("budget_override_usd", "require_approval_above_usd")
     @classmethod
-    def _check_finite_budget(cls, value: float | None) -> float | None:
+    def _check_finite_budget(cls, value: float | None, info: Any) -> float | None:
         if value is not None and not math.isfinite(value):
-            raise ValueError("budget_override_usd must be a finite number")
+            raise ValueError(f"{info.field_name} must be a finite number")
         return value
 
 
@@ -524,6 +532,66 @@ class SSERunErrorPayload(BaseModel):
     message: str
     run_id: str | None = None
     case_id: str | None = None
+
+
+class SSEApprovalRequiredPayload(BaseModel):
+    run_id: str
+    thread_id: str
+    case_id: str
+    as_of: str
+    budget_usd: float
+    require_approval_above_usd: float | None = None
+    total_allocated_usd: float
+    trigger_reasons: list[str] = Field(default_factory=list)
+    plan: CampaignPlan
+    verifier_result: VerifierAuditModel | None = None
+    usage: AllocateUsageSummary
+    fallback_used: bool = False
+    retries_used: int = 0
+
+
+class ResumeAllocationRequest(BaseModel):
+    """Request body for POST /api/v1/allocate/{thread_id}/resume."""
+
+    approved: bool = Field(..., description="True to approve and persist trace, False to reject with feedback")
+    feedback: str | None = Field(
+        default=None,
+        max_length=2000,
+        description="Optional reviewer feedback (used by agent_node when approved=False)",
+    )
+    stream: bool = Field(
+        default=True,
+        description="Stream resumed LangGraph updates as SSE (true) or return JSON (false)",
+    )
+
+    @field_validator("feedback")
+    @classmethod
+    def _normalize_feedback(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
+
+
+class ResumeAllocationResponse(BaseModel):
+    """Synchronous JSON response for POST /api/v1/allocate/{thread_id}/resume when stream=false."""
+
+    status: Literal["completed", "approval_required"]
+    thread_id: str
+    run_id: str
+    case_id: str
+    plan: CampaignPlan
+    usage: AllocateUsageSummary
+    fallback_used: bool = False
+    trace_summary: AllocateTraceSummary | None = None
+    approval_required: SSEApprovalRequiredPayload | None = None
+
+
+class SessionExpiredErrorResponse(BaseModel):
+    """HTTP 404 payload when a checkpointed thread_id is missing (e.g. ephemeral disk reset)."""
+
+    error_code: Literal["SESSION_EXPIRED"] = "SESSION_EXPIRED"
+    detail: str
 
 
 class EvaluateRequest(BaseModel):

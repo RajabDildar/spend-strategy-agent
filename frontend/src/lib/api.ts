@@ -30,6 +30,8 @@ export type MetricStatus = PrimaryMetric["status"];
 
 export type AllocateRequest = components["schemas"]["AllocateRequest"];
 export type AllocateUsageSummary = components["schemas"]["AllocateUsageSummary"];
+export type ResumeAllocationRequest = components["schemas"]["ResumeAllocationRequest"];
+export type SessionExpiredErrorResponse = components["schemas"]["SessionExpiredErrorResponse"];
 export type MediaUploadResponse = components["schemas"]["MediaUploadResponse"];
 export type CreativeInspectionResult = components["schemas"]["CreativeInspectionResult"];
 export type TimestampedScene = components["schemas"]["TimestampedScene"];
@@ -80,6 +82,22 @@ export interface SSERunErrorPayload {
   case_id?: string | null;
 }
 
+export interface SSEApprovalRequiredPayload {
+  run_id: string;
+  thread_id: string;
+  case_id: string;
+  as_of: string;
+  budget_usd: number;
+  require_approval_above_usd?: number | null;
+  total_allocated_usd: number;
+  trigger_reasons: string[];
+  plan: CampaignPlan;
+  verifier_result?: VerifierAuditModel | null;
+  usage: AllocateUsageSummary;
+  fallback_used: boolean;
+  retries_used: number;
+}
+
 export interface ListCasesParams {
   campaignId?: string;
   status?: CaseStatus;
@@ -93,12 +111,14 @@ export class ApiError extends Error {
   readonly detail: string;
   readonly url: string;
   readonly retryAfterSeconds: number | null;
+  readonly errorCode: string | null;
 
   constructor(
     status: number,
     detail: string,
     url: string,
     retryAfterSeconds: number | null = null,
+    errorCode: string | null = null,
   ) {
     super(`API ${status}: ${detail}`);
     this.name = "ApiError";
@@ -106,6 +126,7 @@ export class ApiError extends Error {
     this.detail = detail;
     this.url = url;
     this.retryAfterSeconds = retryAfterSeconds;
+    this.errorCode = errorCode;
   }
 }
 
@@ -135,18 +156,33 @@ export function parseRetryAfterSeconds(response: Response): number | null {
   return null;
 }
 
-export async function extractErrorDetail(response: Response): Promise<string> {
+export async function extractErrorInfo(
+  response: Response,
+): Promise<{ detail: string; errorCode: string | null }> {
   let detail = response.statusText || "Request failed";
+  let errorCode: string | null = null;
   try {
-    const body = (await response.json()) as { detail?: unknown; message?: unknown };
+    const body = (await response.json()) as {
+      detail?: unknown;
+      message?: unknown;
+      error_code?: unknown;
+    };
     if (typeof body.detail === "string" && body.detail.trim()) {
       detail = body.detail;
     } else if (typeof body.message === "string" && body.message.trim()) {
       detail = body.message;
     }
+    if (typeof body.error_code === "string" && body.error_code.trim()) {
+      errorCode = body.error_code;
+    }
   } catch {
     // Ignore non-JSON error body
   }
+  return { detail, errorCode };
+}
+
+export async function extractErrorDetail(response: Response): Promise<string> {
+  const { detail } = await extractErrorInfo(response);
   return detail;
 }
 
@@ -162,9 +198,9 @@ async function requestJson<T>(
   });
 
   if (!response.ok) {
-    const detail = await extractErrorDetail(response);
+    const { detail, errorCode } = await extractErrorInfo(response);
     const retryAfterSeconds = parseRetryAfterSeconds(response);
-    throw new ApiError(response.status, detail, url, retryAfterSeconds);
+    throw new ApiError(response.status, detail, url, retryAfterSeconds, errorCode);
   }
 
   return (await response.json()) as T;
