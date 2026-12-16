@@ -15,6 +15,7 @@ from fastapi import Depends, HTTPException, Request, status
 from agent.graph import AgentRuntime
 from backend.services.llm_provider import StructuredLLMClient
 from tools.db_tools import DatasetStore, load_marketing_requests
+from tools.media_inspector import MediaInspector
 from tools.usage_tracker import UsageTracker
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -42,6 +43,7 @@ class AppSettings:
     cache_path: Path
     usage_log_path: Path
     cors_origins: list[str] = field(default_factory=lambda: list(_DEFAULT_CORS_ORIGINS))
+    uploads_dir: Path = field(default_factory=lambda: (REPO_ROOT / "uploads").resolve())
 
     @classmethod
     def from_env(cls) -> "AppSettings":
@@ -67,6 +69,9 @@ class AppSettings:
                 str(traces_dir / "usage_log.jsonl"),
             )
         ).resolve()
+        uploads_dir = Path(
+            os.environ.get("SPEND_UPLOADS_DIR", str(REPO_ROOT / "uploads"))
+        ).resolve()
         cors_origins = _parse_cors_origins(os.environ.get("SPEND_CORS_ORIGINS"))
         return cls(
             dataset_dir=dataset_dir,
@@ -74,11 +79,13 @@ class AppSettings:
             cache_path=cache_path,
             usage_log_path=usage_log_path,
             cors_origins=cors_origins,
+            uploads_dir=uploads_dir,
         )
 
 
 AgentRuntimeFactory = Callable[[AppSettings, UsageTracker, int | None], AgentRuntime]
 EvalLLMFactory = Callable[[AppSettings, str | None, str | None], StructuredLLMClient]
+MediaInspectorFactory = Callable[[AppSettings, UsageTracker], MediaInspector]
 
 
 def configure_sqlite_wal(
@@ -242,3 +249,23 @@ def get_runtime_factory(request: Request) -> AgentRuntimeFactory:
 def get_eval_llm_factory(request: Request) -> EvalLLMFactory | None:
     """Return optional custom StructuredLLMClient factory for evaluator tests/overrides."""
     return getattr(request.app.state, "eval_llm_factory", None)
+
+
+def create_media_inspector(
+    settings: AppSettings,
+    usage_tracker: UsageTracker,
+) -> MediaInspector:
+    """Construct a default MediaInspector bound to AppSettings paths."""
+    return MediaInspector(
+        dataset_dir=settings.dataset_dir,
+        cache_path=settings.cache_path,
+        usage_tracker=usage_tracker,
+    )
+
+
+def get_media_inspector_factory(request: Request) -> MediaInspectorFactory:
+    """Return configured MediaInspector factory (or default create_media_inspector)."""
+    factory = getattr(request.app.state, "media_inspector_factory", None)
+    if factory is not None:
+        return factory
+    return create_media_inspector

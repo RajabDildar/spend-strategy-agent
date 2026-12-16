@@ -9,6 +9,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from schemas import CampaignPlan, PrimaryMetric, ScopeRef, SecondaryMetric
+from tools.media_inspector import CreativeInspectionResult
 
 
 class ModelsInfo(BaseModel):
@@ -639,3 +640,25 @@ class EvaluateResponse(BaseModel):
     summary: EvaluateSummaryModel
     judge_usage: EvaluateJudgeUsageModel
     verdicts: list[EvaluateCaseVerdict] = Field(default_factory=list)
+
+
+class MediaUsageModel(BaseModel):
+    input_tokens: int = 0
+    output_tokens: int = 0
+    total_tokens: int = 0
+
+
+class MediaUploadResponse(BaseModel):
+    """Structured multimodal inspection result for an uploaded creative asset."""
+
+    filename: str
+    original_filename: str
+    media_url: str
+    mime_type: str
+    size_bytes: int
+    sha256: str
+    ad_id: str | None = None
+    model: str | None = None
+    cache_hit: bool = False
+    usage: MediaUsageModel
+    inspection: CreativeInspectionResult

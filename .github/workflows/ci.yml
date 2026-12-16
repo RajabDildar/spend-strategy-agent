@@ -42,3 +42,6 @@ jobs:
 
       - name: Run cross-provider LLM abstraction and evaluate API tests
         run: python3 tests/test_provider_abstraction.py
+
+      - name: Run custom media upload and safe serving API tests
+        run: python3 tests/test_api_media.py

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import mimetypes
 import os
@@ -9,6 +10,7 @@ import random
 import re
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Literal, Mapping, Sequence
 
@@ -23,11 +25,42 @@ _REPO_ROOT = Path(__file__).resolve().parent.parent
 _DEFAULT_DATASET_DIR = _REPO_ROOT / "dataset"
 _DEFAULT_CACHE_PATH = _REPO_ROOT / "cache" / "creative_cache.json"
 _INLINE_SIZE_LIMIT_BYTES = 15 * 1024 * 1024  # 15 MB
+MAX_MEDIA_UPLOAD_BYTES = 20 * 1024 * 1024  # 20 MB
+
+ALLOWED_UPLOAD_MIME_TYPES: dict[str, tuple[str, ...]] = {
+    "image/png": (".png",),
+    "image/jpeg": (".jpg", ".jpeg"),
+    "image/webp": (".webp",),
+    "video/mp4": (".mp4",),
+}
+MIME_TYPE_ALIASES: dict[str, str] = {
+    "image/jpg": "image/jpeg",
+}
+_ALL_UPLOAD_EXTENSIONS: frozenset[str] = frozenset(
+    ext for exts in ALLOWED_UPLOAD_MIME_TYPES.values() for ext in exts
+)
+ALLOWED_SERVED_MEDIA_EXTENSIONS: frozenset[str] = frozenset(
+    {".png", ".jpg", ".jpeg", ".webp", ".mp4", ".mov"}
+)
+_PLACEHOLDER_API_KEYS: frozenset[str] = frozenset(
+    {
+        "your_gemini_api_key_here",
+        "your_openai_compatible_api_key_here",
+    }
+)
 _DEFAULT_MEDIA_MODELS = (
     "gemini-2.5-flash",
     "gemini-2.5-flash-lite",
     "gemini-3.1-flash-lite",
 )
+
+
+class MediaValidationError(ValueError):
+    """Raised when an uploaded media asset fails MIME, extension, or content checks."""
+
+    def __init__(self, message: str, *, status_code: int = 415) -> None:
+        super().__init__(message)
+        self.status_code = status_code
 
 
 class TimestampedScene(BaseModel):
@@ -100,7 +133,8 @@ def make_cache_key(ad_id: str, media_path: str, segment_hint_key: str) -> str:
     )
 
 
-def _guess_mime_type(path: Path) -> str:
+def guess_media_mime_type(path: Path) -> str:
+    """Return canonical MIME type for an image or video path."""
     ext = path.suffix.lower()
     if ext in (".jpg", ".jpeg"):
         return "image/jpeg"
@@ -114,6 +148,97 @@ def _guess_mime_type(path: Path) -> str:
         return "video/quicktime"
     mime, _ = mimetypes.guess_type(str(path))
     return mime or "application/octet-stream"
+
+
+def _guess_mime_type(path: Path) -> str:
+    return guess_media_mime_type(path)
+
+
+def normalize_media_mime_type(content_type: str | None) -> str:
+    """Strip parameters, lowercase, and normalize common MIME aliases."""
+    if not content_type:
+        return ""
+    base = content_type.split(";", 1)[0].strip().lower()
+    return MIME_TYPE_ALIASES.get(base, base)
+
+
+def validate_media_magic_bytes(data: bytes, mime_type: str) -> bool:
+    """Verify leading file signature bytes match the declared upload MIME type."""
+    normalized = normalize_media_mime_type(mime_type)
+    if normalized == "image/png":
+        return data.startswith(b"\x89PNG\r\n\x1a\n")
+    if normalized == "image/jpeg":
+        return data.startswith(b"\xff\xd8\xff")
+    if normalized == "image/webp":
+        return len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP"
+    if normalized == "video/mp4":
+        return len(data) >= 12 and data[4:8] == b"ftyp"
+    return False
+
+
+def validate_upload_metadata(
+    filename: str | None,
+    content_type: str | None,
+) -> tuple[str, str, str]:
+    """Validate upload MIME type and filename extension.
+
+    Returns ``(normalized_mime_type, canonical_extension, sanitized_original_filename)``.
+    Raises ``MediaValidationError`` if validation fails.
+    """
+    normalized_mime = normalize_media_mime_type(content_type)
+    allowed_exts = ALLOWED_UPLOAD_MIME_TYPES.get(normalized_mime)
+    if allowed_exts is None:
+        allowed_display = ", ".join(sorted(ALLOWED_UPLOAD_MIME_TYPES))
+        raise MediaValidationError(
+            f"Unsupported MIME type {content_type!r}. Allowed types: {allowed_display}.",
+            status_code=415,
+        )
+
+    raw_name = (filename or "").replace("\\", "/").split("/")[-1].strip()
+    if "\x00" in raw_name:
+        raise MediaValidationError("Invalid filename containing null byte.", status_code=400)
+    if raw_name.startswith("."):
+        raise MediaValidationError(
+            "Invalid filename: dotfiles are not allowed.",
+            status_code=400,
+        )
+
+    if not raw_name:
+        canonical_ext = allowed_exts[0]
+        return normalized_mime, canonical_ext, f"upload{canonical_ext}"
+
+    ext = Path(raw_name).suffix.lower()
+    if ext:
+        if ext not in _ALL_UPLOAD_EXTENSIONS:
+            raise MediaValidationError(
+                f"Unsupported file extension {ext!r}. Allowed: .png, .jpg, .jpeg, .webp, .mp4.",
+                status_code=415,
+            )
+        if ext not in allowed_exts:
+            raise MediaValidationError(
+                f"File extension {ext!r} does not match declared MIME type {normalized_mime!r}.",
+                status_code=415,
+            )
+        canonical_ext = ext
+        sanitized_name = raw_name
+    else:
+        canonical_ext = allowed_exts[0]
+        sanitized_name = f"{raw_name}{canonical_ext}"
+
+    return normalized_mime, canonical_ext, sanitized_name
+
+
+def compute_files_sha256(files: Sequence[Path]) -> str:
+    """Compute a deterministic SHA-256 hex digest over one or more media files."""
+    hasher = hashlib.sha256()
+    for file_path in files:
+        with file_path.open("rb") as f:
+            while True:
+                chunk = f.read(64 * 1024)
+                if not chunk:
+                    break
+                hasher.update(chunk)
+    return hasher.hexdigest()
 
 
 def _resolve_media_files(media_path: str, dataset_dir: Path) -> list[Path]:
@@ -215,12 +340,12 @@ class MediaInspector:
         if self._client is None:
             _load_env_vars()
             key = self._explicit_api_key or os.environ.get("GEMINI_API_KEY")
-            if not key:
+            if not key or not key.strip() or key.strip() in _PLACEHOLDER_API_KEYS:
                 raise RuntimeError(
                     "GEMINI_API_KEY is not set in environment or .env"
                 )
             self._client = genai.Client(
-                api_key=key,
+                api_key=key.strip(),
                 http_options=types.HttpOptions(api_version="v1beta", timeout=12000),
             )
         return self._client
@@ -377,43 +502,45 @@ class MediaInspector:
             f"All configured Gemini media models failed ({self.models}): {last_exc}"
         ) from last_exc
 
-    def inspect_creative(
+    @staticmethod
+    def _empty_inspection_result(*, ad_id: str, cta: str | None) -> dict[str, Any]:
+        return {
+            "ad_id": ad_id,
+            "media_path": "",
+            "segment_hint": "",
+            "cache_hit": True,
+            "model": None,
+            "usage": {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0},
+            "inspection": {
+                "media_kind": "image",
+                "visual_elements": [],
+                "visible_headlines_and_text": [],
+                "visible_cta": cta,
+                "creative_language": "unknown",
+                "audio_or_voiceover_summary": None,
+                "timestamped_scenes": [],
+                "segment_window_analysis": [],
+                "concise_summary": "Text-only ad (no attached image or video).",
+            },
+        }
+
+    def _inspect_files(
         self,
         *,
         ad_id: str,
-        media_path: str,
-        segment_hint: str | Sequence[Mapping[str, Any]] | None = None,
+        media_path_label: str,
+        cache_key: str,
+        seg_key: str,
+        seg_prompt: str,
+        files_resolver: Callable[[], list[Path]],
         ad_copy: str | None = None,
         cta: str | None = None,
         case_id: str | None = None,
         force_refresh: bool = False,
+        use_cache: bool = True,
+        files_sha256: str | None = None,
     ) -> dict[str, Any]:
-        """Inspect an image, carousel, or MP4 creative with disk cache."""
-        if not media_path or not media_path.strip():
-            return {
-                "ad_id": ad_id,
-                "media_path": "",
-                "segment_hint": "",
-                "cache_hit": True,
-                "model": None,
-                "usage": {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0},
-                "inspection": {
-                    "media_kind": "image",
-                    "visual_elements": [],
-                    "visible_headlines_and_text": [],
-                    "visible_cta": cta,
-                    "creative_language": "unknown",
-                    "audio_or_voiceover_summary": None,
-                    "timestamped_scenes": [],
-                    "segment_window_analysis": [],
-                    "concise_summary": "Text-only ad (no attached image or video).",
-                },
-            }
-
-        seg_key, seg_prompt = normalize_segment_hint(segment_hint)
-        cache_key = make_cache_key(ad_id, media_path, seg_key)
-
-        if not force_refresh:
+        if use_cache and not force_refresh:
             with self._cache_lock:
                 cached = self._cache.get(cache_key)
                 if cached is not None:
@@ -429,9 +556,11 @@ class MediaInspector:
                     )
                     entry = dict(cached)
                     entry["cache_hit"] = True
+                    if files_sha256 is not None and "sha256" not in entry:
+                        entry["sha256"] = files_sha256
                     return entry
 
-        files = _resolve_media_files(media_path, self.dataset_dir)
+        files = files_resolver()
         if len(files) > 1:
             media_kind = "carousel"
         elif files[0].suffix.lower() in (".mp4", ".mov", ".webm", ".mkv"):
@@ -464,20 +593,110 @@ class MediaInspector:
                 except Exception:
                     pass
 
-        record = {
+        record: dict[str, Any] = {
             "cache_key": cache_key,
             "ad_id": ad_id,
-            "media_path": media_path.strip(),
+            "media_path": media_path_label,
             "segment_hint": seg_key,
             "file_sizes_bytes": [p.stat().st_size for p in files],
             "model": used_model,
             "usage": usage_dict,
             "inspection": result.model_dump(),
         }
-        with self._cache_lock:
-            self._cache[cache_key] = record
-            self._save_cache_locked()
+        if files_sha256 is not None:
+            record["sha256"] = files_sha256
+
+        if use_cache:
+            with self._cache_lock:
+                self._cache[cache_key] = record
+                self._save_cache_locked()
 
         output = dict(record)
         output["cache_hit"] = False
         return output
+
+    def inspect_creative(
+        self,
+        *,
+        ad_id: str,
+        media_path: str,
+        segment_hint: str | Sequence[Mapping[str, Any]] | None = None,
+        ad_copy: str | None = None,
+        cta: str | None = None,
+        case_id: str | None = None,
+        force_refresh: bool = False,
+    ) -> dict[str, Any]:
+        """Inspect an image, carousel, or MP4 creative with disk cache."""
+        if not media_path or not media_path.strip():
+            return self._empty_inspection_result(ad_id=ad_id, cta=cta)
+
+        seg_key, seg_prompt = normalize_segment_hint(segment_hint)
+        cleaned_media_path = media_path.strip()
+        cache_key = make_cache_key(ad_id, cleaned_media_path, seg_key)
+        return self._inspect_files(
+            ad_id=ad_id,
+            media_path_label=cleaned_media_path,
+            cache_key=cache_key,
+            seg_key=seg_key,
+            seg_prompt=seg_prompt,
+            files_resolver=lambda: _resolve_media_files(cleaned_media_path, self.dataset_dir),
+            ad_copy=ad_copy,
+            cta=cta,
+            case_id=case_id,
+            force_refresh=force_refresh,
+            use_cache=True,
+        )
+
+    def inspect(
+        self,
+        media_path: str | Path,
+        *,
+        ad_id: str | None = None,
+        segment_hint: str | Sequence[Mapping[str, Any]] | None = None,
+        ad_copy: str | None = None,
+        cta: str | None = None,
+        case_id: str | None = None,
+        force_refresh: bool = False,
+        use_cache: bool = True,
+    ) -> dict[str, Any]:
+        """Inspect a local image, carousel, or MP4 creative file on demand.
+
+        Returns structured inspection output including ``timestamped_scenes``,
+        ``visible_cta``, ``visible_headlines_and_text``, and ``creative_language``
+        under ``result["inspection"]``.
+        """
+        if isinstance(media_path, Path):
+            if not media_path.is_file():
+                raise FileNotFoundError(f"Media file not found: {media_path}")
+            files = [media_path]
+            raw_media_label = str(media_path)
+        else:
+            if not media_path or not media_path.strip():
+                return self._empty_inspection_result(
+                    ad_id=(ad_id.strip() if ad_id and ad_id.strip() else "custom_media"),
+                    cta=cta,
+                )
+            raw_media_label = media_path.strip()
+            files = _resolve_media_files(raw_media_label, self.dataset_dir)
+
+        seg_key, seg_prompt = normalize_segment_hint(segment_hint)
+        files_sha256 = compute_files_sha256(files)
+        explicit_ad_id = ad_id.strip() if ad_id and ad_id.strip() else None
+        effective_ad_id = explicit_ad_id or f"upload_{files_sha256[:12]}"
+        cache_media_id = raw_media_label if explicit_ad_id else f"sha256:{files_sha256}"
+        cache_key = make_cache_key(effective_ad_id, cache_media_id, seg_key)
+
+        return self._inspect_files(
+            ad_id=effective_ad_id,
+            media_path_label=raw_media_label,
+            cache_key=cache_key,
+            seg_key=seg_key,
+            seg_prompt=seg_prompt,
+            files_resolver=lambda: files,
+            ad_copy=ad_copy,
+            cta=cta,
+            case_id=case_id,
+            force_refresh=force_refresh,
+            use_cache=use_cache,
+            files_sha256=files_sha256,
+        )

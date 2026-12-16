@@ -9,12 +9,19 @@ from typing import AsyncIterator
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from backend.api.deps import AgentRuntimeFactory, AppSettings, EvalLLMFactory, build_backend_state
+from backend.api.deps import (
+    AgentRuntimeFactory,
+    AppSettings,
+    EvalLLMFactory,
+    MediaInspectorFactory,
+    build_backend_state,
+)
 from backend.api.routes import (
     allocate_router,
     campaigns_router,
     evaluate_router,
     health_router,
+    media_router,
 )
 
 
@@ -22,6 +29,7 @@ def create_app(
     settings: AppSettings | None = None,
     runtime_factory: AgentRuntimeFactory | None = None,
     eval_llm_factory: EvalLLMFactory | None = None,
+    media_inspector_factory: MediaInspectorFactory | None = None,
 ) -> FastAPI:
     """Create and configure the FastAPI application instance."""
     resolved_for_cors = settings or AppSettings.from_env()
@@ -31,6 +39,7 @@ def create_app(
         app_instance.state.settings_override = settings
         app_instance.state.runtime_factory = runtime_factory
         app_instance.state.eval_llm_factory = eval_llm_factory
+        app_instance.state.media_inspector_factory = media_inspector_factory
         app_instance.state.backend = await asyncio.to_thread(build_backend_state, settings)
         yield
 
@@ -46,6 +55,7 @@ def create_app(
     application.state.settings_override = settings
     application.state.runtime_factory = runtime_factory
     application.state.eval_llm_factory = eval_llm_factory
+    application.state.media_inspector_factory = media_inspector_factory
 
     application.add_middleware(
         CORSMiddleware,
@@ -59,6 +69,7 @@ def create_app(
     application.include_router(campaigns_router)
     application.include_router(allocate_router)
     application.include_router(evaluate_router)
+    application.include_router(media_router)
 
     @application.get("/", include_in_schema=False)
     async def root() -> dict[str, str]:
