@@ -60,9 +60,9 @@ def create_app(
     application.add_middleware(
         CORSMiddleware,
         allow_origins=resolved_for_cors.cors_origins,
-        allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
+        allow_credentials=False,
+        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_headers=["Content-Type"],
     )
 
     application.include_router(health_router)

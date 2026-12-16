@@ -21,16 +21,13 @@ from tools.usage_tracker import UsageTracker
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 _SAFE_CASE_ID_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
 
-_DEFAULT_CORS_ORIGINS = (
-    "http://localhost:3000",
-    "http://127.0.0.1:3000",
-)
+_DEFAULT_CORS_ORIGINS = ("http://localhost:3000",)
 
 
 def _parse_cors_origins(raw: str | None) -> list[str]:
     if not raw or not raw.strip():
         return list(_DEFAULT_CORS_ORIGINS)
-    origins = [origin.strip() for origin in raw.split(",") if origin.strip()]
+    origins = [origin.strip().rstrip("/") for origin in raw.split(",") if origin.strip()]
     return origins or list(_DEFAULT_CORS_ORIGINS)
 
 
@@ -72,7 +69,10 @@ class AppSettings:
         uploads_dir = Path(
             os.environ.get("SPEND_UPLOADS_DIR", str(REPO_ROOT / "uploads"))
         ).resolve()
-        cors_origins = _parse_cors_origins(os.environ.get("SPEND_CORS_ORIGINS"))
+        raw_cors = os.environ.get("CORS_ORIGINS")
+        if raw_cors is None or not raw_cors.strip():
+            raw_cors = os.environ.get("SPEND_CORS_ORIGINS")
+        cors_origins = _parse_cors_origins(raw_cors)
         return cls(
             dataset_dir=dataset_dir,
             traces_dir=traces_dir,
