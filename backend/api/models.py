@@ -12,10 +12,14 @@ from schemas import CampaignPlan, PrimaryMetric, ScopeRef, SecondaryMetric
 
 
 class ModelsInfo(BaseModel):
+    agent_provider: Literal["gemini", "openai"] = "gemini"
     agent_models: list[str]
     media_models: list[str]
+    eval_provider: Literal["gemini", "openai"] = "gemini"
     eval_models: list[str]
     gemini_api_key_configured: bool
+    openai_api_key_configured: bool = False
+    openai_base_url: str | None = None
 
 
 class DatasetHealthInfo(BaseModel):
@@ -519,3 +523,119 @@ class SSERunErrorPayload(BaseModel):
     message: str
     run_id: str | None = None
     case_id: str | None = None
+
+
+class EvaluateRequest(BaseModel):
+    """Request body for POST /api/v1/evaluate (single case_id or batch of traces)."""
+
+    case_id: str | None = Field(
+        default=None,
+        description="Evaluate a single case_id from marketing_requests.csv",
+    )
+    case_ids: list[str] | None = Field(
+        default=None,
+        min_length=1,
+        description="Optional explicit batch of case_ids to evaluate",
+    )
+    run_llm_judge: bool = Field(
+        default=False,
+        description="Run configured LLM-as-a-Judge evaluator alongside deterministic checks",
+    )
+    eval_provider: Literal["gemini", "openai"] | None = Field(
+        default=None,
+        description="Optional override for EVAL_PROVIDER ('gemini' or 'openai')",
+    )
+    eval_model: str | None = Field(
+        default=None,
+        description="Optional override for EVAL_MODEL (single model or comma-separated list)",
+    )
+    batch_size: int = Field(
+        default=10,
+        ge=1,
+        le=50,
+        description="Maximum number of cases per LLM-judge batch call",
+    )
+    limit: int | None = Field(
+        default=None,
+        ge=1,
+        le=500,
+        description="Optional cap when auto-discovering completed traces",
+    )
+    fail_on_judge_error: bool = Field(
+        default=False,
+        description="If true, fail with HTTP 502 when the LLM judge encounters an error",
+    )
+
+    @field_validator("case_id", "eval_model")
+    @classmethod
+    def _strip_non_empty_optional(cls, value: str | None, info: Any) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError(f"{info.field_name} must not be empty when provided")
+        return cleaned
+
+
+class EvaluateJudgeVerdictModel(BaseModel):
+    case_id: str
+    reasoning_quality: Literal["PASS", "WARN", "FAIL"]
+    creative_grounding: Literal["PASS", "WARN", "FAIL", "N/A"]
+    test_feasibility: Literal["PASS", "WARN", "FAIL", "N/A"]
+    judge_verdict: Literal["PASS", "WARN", "FAIL"]
+    note: str
+
+
+class EvaluateCaseVerdict(BaseModel):
+    case_id: str
+    campaign_id: str
+    final_verdict: Literal["PASS", "PASS_WITH_WARNINGS", "FAIL"]
+    evidence_ok: bool
+    reasoning_ok: bool
+    decision_ok: bool
+    errors: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+    retries_used: int = 0
+    tools_used: list[str] = Field(default_factory=list)
+    judge: EvaluateJudgeVerdictModel | None = None
+    judge_status: Literal["SKIPPED", "DET_ONLY", "EVALUATED"] = "SKIPPED"
+    note: str
+
+
+class EvaluateSummaryModel(BaseModel):
+    total_cases: int
+    evidence_pass_count: int
+    reasoning_pass_count: int
+    decision_pass_count: int
+    judge_pass_count: int
+    judge_warn_count: int
+    judge_fail_count: int
+    pass_count: int
+    pass_with_warnings_count: int
+    fail_count: int
+    retry_distribution: dict[str, int] = Field(default_factory=dict)
+
+
+class EvaluateJudgeUsageModel(BaseModel):
+    provider: str | None = None
+    model: str | None = None
+    models_configured: list[str] = Field(default_factory=list)
+    calls_count: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    total_tokens: int = 0
+    estimated_cost_usd: float = 0.0
+
+
+class EvaluateResponse(BaseModel):
+    """Structured deterministic + optional LLM-judge verdict report."""
+
+    evaluated_at: str
+    run_llm_judge: bool
+    agent_provider: Literal["gemini", "openai"]
+    eval_provider: Literal["gemini", "openai"]
+    eval_models: list[str] = Field(default_factory=list)
+    judge_error: str | None = None
+    summary: EvaluateSummaryModel
+    judge_usage: EvaluateJudgeUsageModel
+    verdicts: list[EvaluateCaseVerdict] = Field(default_factory=list)

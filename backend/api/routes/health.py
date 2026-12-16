@@ -4,13 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import APIRouter, Depends
 
-from agent.graph import get_configured_agent_models
 from backend.api.deps import (
     AppSettings,
     check_dataset_availability,
@@ -23,25 +21,12 @@ from backend.api.models import (
     HealthResponse,
     ModelsInfo,
 )
+from backend.services.llm_provider import get_provider_config
 from tools.db_tools import load_marketing_requests
 from tools.media_inspector import get_configured_media_models
 from tools.usage_tracker import UsageTracker
 
 router = APIRouter(prefix="/api/v1", tags=["health"])
-
-_DEFAULT_EVAL_MODELS = (
-    "gemini-2.5-flash",
-    "gemini-2.5-flash-lite",
-    "gemini-3.1-flash-lite",
-)
-
-
-def _get_configured_eval_models() -> list[str]:
-    raw = os.environ.get("GEMINI_EVAL_MODELS", "").strip()
-    if not raw:
-        return list(_DEFAULT_EVAL_MODELS)
-    models = [m.strip() for m in raw.split(",") if m.strip()]
-    return models or list(_DEFAULT_EVAL_MODELS)
 
 
 def _count_creative_cache_entries(cache_path: Path) -> tuple[bool, int]:
@@ -106,18 +91,22 @@ def _collect_health_payload(
     usage_events, usage_tokens, usage_cost = _read_usage_log_stats(settings.usage_log_path)
     session_summary = usage_tracker.summarize()
 
-    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
-    key_configured = bool(api_key) and api_key != "your_gemini_api_key_here"
+    agent_cfg = get_provider_config("agent")
+    eval_cfg = get_provider_config("eval")
 
     return HealthResponse(
         status="ok",
         version=api_version,
         timestamp=datetime.now(timezone.utc).isoformat(),
         models=ModelsInfo(
-            agent_models=get_configured_agent_models(),
+            agent_provider=agent_cfg.provider,
+            agent_models=agent_cfg.models,
             media_models=get_configured_media_models(),
-            eval_models=_get_configured_eval_models(),
-            gemini_api_key_configured=key_configured,
+            eval_provider=eval_cfg.provider,
+            eval_models=eval_cfg.models,
+            gemini_api_key_configured=agent_cfg.gemini_api_key_configured,
+            openai_api_key_configured=agent_cfg.openai_api_key_configured,
+            openai_base_url=agent_cfg.openai_base_url,
         ),
         dataset=DatasetHealthInfo(
             available=available,

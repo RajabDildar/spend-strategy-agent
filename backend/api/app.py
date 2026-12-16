@@ -9,7 +9,7 @@ from typing import AsyncIterator
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from backend.api.deps import AgentRuntimeFactory, AppSettings, build_backend_state
+from backend.api.deps import AgentRuntimeFactory, AppSettings, EvalLLMFactory, build_backend_state
 from backend.api.routes import (
     allocate_router,
     campaigns_router,
@@ -21,6 +21,7 @@ from backend.api.routes import (
 def create_app(
     settings: AppSettings | None = None,
     runtime_factory: AgentRuntimeFactory | None = None,
+    eval_llm_factory: EvalLLMFactory | None = None,
 ) -> FastAPI:
     """Create and configure the FastAPI application instance."""
     resolved_for_cors = settings or AppSettings.from_env()
@@ -29,6 +30,7 @@ def create_app(
     async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
         app_instance.state.settings_override = settings
         app_instance.state.runtime_factory = runtime_factory
+        app_instance.state.eval_llm_factory = eval_llm_factory
         app_instance.state.backend = await asyncio.to_thread(build_backend_state, settings)
         yield
 
@@ -43,6 +45,7 @@ def create_app(
     )
     application.state.settings_override = settings
     application.state.runtime_factory = runtime_factory
+    application.state.eval_llm_factory = eval_llm_factory
 
     application.add_middleware(
         CORSMiddleware,

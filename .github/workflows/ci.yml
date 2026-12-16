@@ -39,3 +39,6 @@ jobs:
 
       - name: Run FastAPI LangGraph SSE streaming tests
         run: python3 tests/test_api_stream.py
+
+      - name: Run cross-provider LLM abstraction and evaluate API tests
+        run: python3 tests/test_provider_abstraction.py

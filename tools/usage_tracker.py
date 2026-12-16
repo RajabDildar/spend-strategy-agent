@@ -11,12 +11,17 @@ from typing import Any
 
 # Default pricing per 1M tokens (USD) — configurable or extensible per model.
 DEFAULT_MODEL_PRICING_PER_1M: dict[str, dict[str, float]] = {
-    "gemini-2.5-flash": {"input": 0.30, "output": 2.50, "cached_input": 0.03},
     "gemini-2.5-flash-lite": {"input": 0.10, "output": 0.40, "cached_input": 0.01},
+    "gemini-2.5-flash": {"input": 0.30, "output": 2.50, "cached_input": 0.03},
     "gemini-2.5-pro": {"input": 1.25, "output": 10.00, "cached_input": 0.125},
     "gemini-2.0-flash": {"input": 0.10, "output": 0.40, "cached_input": 0.025},
     "gemini-3.1-flash-lite": {"input": 0.10, "output": 0.40, "cached_input": 0.01},
     "gemini-3-flash-preview": {"input": 0.50, "output": 3.00, "cached_input": 0.05},
+    "gpt-4o-mini": {"input": 0.15, "output": 0.60, "cached_input": 0.075},
+    "gpt-4o": {"input": 2.50, "output": 10.00, "cached_input": 1.25},
+    "gpt-4.1-nano": {"input": 0.10, "output": 0.40, "cached_input": 0.025},
+    "gpt-4.1-mini": {"input": 0.40, "output": 1.60, "cached_input": 0.10},
+    "gpt-4.1": {"input": 2.00, "output": 8.00, "cached_input": 0.50},
 }
 
 _DEFAULT_USAGE_LOG_PATH = (
@@ -31,11 +36,13 @@ def _estimate_cost_usd(
     cached_tokens: int = 0,
 ) -> float:
     base_model = model.removeprefix("models/")
+    if "/" in base_model:
+        base_model = base_model.rsplit("/", 1)[-1]
     pricing = DEFAULT_MODEL_PRICING_PER_1M.get(base_model)
     if pricing is None:
-        for key, vals in DEFAULT_MODEL_PRICING_PER_1M.items():
+        for key in sorted(DEFAULT_MODEL_PRICING_PER_1M, key=len, reverse=True):
             if base_model.startswith(key):
-                pricing = vals
+                pricing = DEFAULT_MODEL_PRICING_PER_1M[key]
                 break
     if pricing is None:
         return 0.0

@@ -6,13 +6,13 @@ import json
 import os
 import random
 import re
-import threading
 import time
 from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, TypedDict
 
+import httpx
 from dotenv import load_dotenv
 from google import genai
 from google.genai import errors, types
@@ -25,6 +25,19 @@ except ImportError:  # pragma: no cover
     def get_stream_writer() -> Any:
         return lambda _payload: None
 
+from backend.services.llm_provider import (
+    OpenAICompatibleProvider,
+    ProviderName,
+    RateLimiter,
+    StructuredLLMClient,
+    create_agent_llm_client,
+    extract_retry_delay_seconds as _extract_retry_delay,
+    get_configured_agent_models as _provider_get_agent_models,
+    get_configured_agent_provider,
+    is_model_unavailable_error as _is_model_unavailable,
+    is_retryable_api_error as _is_retryable_api_error,
+    normalize_provider_name,
+)
 from schemas import CampaignPlan
 from tools.db_tools import DatasetStore, project_reservation_net_value
 from tools.media_inspector import MediaInspector
@@ -48,33 +61,8 @@ def _load_env() -> None:
         load_dotenv(env_file, override=False)
 
 
-def get_configured_agent_models() -> list[str]:
-    _load_env()
-    raw = os.environ.get("GEMINI_AGENT_MODELS", "").strip()
-    if not raw:
-        return list(_DEFAULT_AGENT_MODELS)
-    models = [m.strip() for m in raw.split(",") if m.strip()]
-    return models or list(_DEFAULT_AGENT_MODELS)
-
-
-class RateLimiter:
-    """Thread-safe RPM pacer for Gemini API calls."""
-
-    def __init__(self, rpm: float = 15.0) -> None:
-        self.rpm = float(rpm)
-        self._min_interval = (60.0 / self.rpm) if self.rpm > 0 else 0.0
-        self._lock = threading.Lock()
-        self._last_call = 0.0
-
-    def wait(self) -> None:
-        if self._min_interval <= 0:
-            return
-        with self._lock:
-            now = time.monotonic()
-            elapsed = now - self._last_call
-            if elapsed < self._min_interval:
-                time.sleep(self._min_interval - elapsed)
-            self._last_call = time.monotonic()
+def get_configured_agent_models(provider: ProviderName | None = None) -> list[str]:
+    return _provider_get_agent_models(provider=provider)
 
 
 def _try_parse_campaign_plan(raw_text: str | None) -> CampaignPlan | None:
@@ -90,42 +78,6 @@ def _try_parse_campaign_plan(raw_text: str | None) -> CampaignPlan | None:
         return CampaignPlan.model_validate_json(txt)
     except (ValidationError, ValueError):
         return None
-
-
-def _is_retryable_api_error(exc: Exception) -> bool:
-    if isinstance(exc, errors.APIError):
-        code = getattr(exc, "code", None)
-        status = str(getattr(exc, "status", "") or "").upper()
-        msg = str(exc).upper()
-        if code in (429, 500, 502, 503, 504):
-            return True
-        return any(
-            tok in status or tok in msg
-            for tok in ("RESOURCE_EXHAUSTED", "429", "UNAVAILABLE", "OVERLOADED")
-        )
-    msg = str(exc).upper()
-    return any(tok in msg for tok in ("429", "RESOURCE_EXHAUSTED", "TIMED OUT", "TIMEOUT"))
-
-
-def _is_model_unavailable(exc: Exception) -> bool:
-    if isinstance(exc, errors.APIError):
-        code = getattr(exc, "code", None)
-        status = str(getattr(exc, "status", "") or "").upper()
-        msg = str(exc).upper()
-        if code in (400, 404) and (
-            "MODEL" in msg or "NOT_FOUND" in status or "NOT FOUND" in msg
-        ):
-            return True
-    return False
-
-
-def _extract_retry_delay(exc: Exception) -> float | None:
-    m = re.search(
-        r"retry\s*(?:in|delay)\s*[:=]?\s*([0-9]+(?:\.[0-9]+)?)\s*s",
-        str(exc),
-        re.I,
-    )
-    return float(m.group(1)) if m else None
 
 
 _PER_AD_CONTRIB_RE = re.compile(
@@ -402,7 +354,7 @@ class AgentState(TypedDict, total=False):
 
 
 class AgentRuntime:
-    """Shared dependencies (store, media inspector, usage tracker, Gemini client, pacer)."""
+    """Shared dependencies (store, media inspector, usage tracker, LLM clients, pacer)."""
 
     def __init__(
         self,
@@ -412,6 +364,10 @@ class AgentRuntime:
         cache_path: str | Path | None = None,
         usage_tracker: UsageTracker | None = None,
         models: list[str] | None = None,
+        agent_provider: str | None = None,
+        openai_base_url: str | None = None,
+        openai_api_key: str | None = None,
+        llm_client: StructuredLLMClient | None = None,
         rpm: float = 15.0,
         max_retries_per_model: int = 1,
         max_verify_retries: int = 2,
@@ -440,13 +396,49 @@ class AgentRuntime:
             max_backoff_sec=2.0,
             api_key=api_key,
         )
-        self.models = models if models is not None else get_configured_agent_models()
+        if llm_client is not None:
+            inferred = getattr(llm_client, "provider_name", None)
+            self.agent_provider: ProviderName = normalize_provider_name(
+                agent_provider or inferred,
+                default=get_configured_agent_provider(),
+            )
+        else:
+            self.agent_provider = normalize_provider_name(
+                agent_provider,
+                default=get_configured_agent_provider(),
+            )
+        if models is not None:
+            self.models = list(models)
+        elif llm_client is not None and getattr(llm_client, "models", None):
+            self.models = list(getattr(llm_client, "models"))
+        else:
+            self.models = get_configured_agent_models(provider=self.agent_provider)
         self.rate_limiter = RateLimiter(rpm=rpm)
         self.max_retries_per_model = max_retries_per_model
         self.max_verify_retries = max_verify_retries
         self.llm_timeout_sec = float(llm_timeout_sec)
         self._explicit_api_key = api_key
+        self._openai_base_url = openai_base_url
+        self._openai_api_key = openai_api_key
+        self._llm_client: StructuredLLMClient | None = llm_client
         self._client: genai.Client | None = None
+
+    def get_structured_client(self) -> StructuredLLMClient:
+        if self._llm_client is None:
+            self._llm_client = create_agent_llm_client(
+                provider=self.agent_provider,
+                models=self.models,
+                base_url=self._openai_base_url,
+                api_key=(
+                    self._openai_api_key
+                    if self.agent_provider == "openai"
+                    else self._explicit_api_key
+                ),
+                max_retries_per_model=self.max_retries_per_model,
+                timeout_sec=self.llm_timeout_sec,
+                rate_limiter=self.rate_limiter,
+            )
+        return self._llm_client
 
     def get_client(self) -> genai.Client:
         if self._client is None:
@@ -886,6 +878,97 @@ def _build_deterministic_fallback_plan(
     )
 
 
+_OPENAI_AGENT_TOOLS: list[dict[str, Any]] = [
+    {
+        "type": "function",
+        "function": {
+            "name": "inspect_creative_media",
+            "description": "Inspect the image or MP4 video creative attached to ad_id using multimodal vision.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "ad_id": {
+                        "type": "string",
+                        "description": "Ad identifier (e.g., ad_01)",
+                    }
+                },
+                "required": ["ad_id"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_peer_benchmarks",
+            "description": "Retrieve peer ads and peer deliveries (marked is_peer=True) for benchmark comparison.",
+            "parameters": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "recheck_ab_test",
+            "description": "Retrieve complete arm-by-arm details and raw counts for a completed A/B test.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "comparison_id": {
+                        "type": "string",
+                        "description": "Completed A/B test comparison_id",
+                    }
+                },
+                "required": ["comparison_id"],
+                "additionalProperties": False,
+            },
+        },
+    },
+]
+
+
+def _execute_agent_tool(
+    dispatch: dict[str, Any],
+    fn_name: str,
+    fn_args: dict[str, Any],
+) -> dict[str, Any]:
+    """Execute a local agent tool and emit error event on invalid call or exception."""
+    fn = dispatch.get(fn_name)
+    if fn is None:
+        out: dict[str, Any] = {"error": f"Unknown tool {fn_name!r}"}
+        _emit_tool_event(
+            tool_name=fn_name,
+            args=fn_args,
+            cache_hit=False,
+            result_preview=out["error"],
+        )
+        return out
+    try:
+        return fn(**fn_args)
+    except Exception as exc:
+        out = {"error": f"Tool execution error: {exc}"}
+        _emit_tool_event(
+            tool_name=fn_name,
+            args=fn_args,
+            cache_hit=False,
+            result_preview=out["error"],
+        )
+        return out
+
+
+def _build_verify_retry_prompt(ver_errors: list[str]) -> str:
+    return (
+        "Your previous CampaignPlan failed deterministic verification with these errors:\n"
+        + "\n".join(f"- {e}" for e in ver_errors)
+        + "\n\nFix EVERY error above and return a corrected valid CampaignPlan JSON. "
+        "Remember: only cite exact source_ids from valid_source_ids, respect all caps and "
+        "secondary limits, and ensure sum(allocations_usd) + unallocated_budget_usd == budget_usd."
+    )
+
+
 def build_campaign_graph(runtime: AgentRuntime) -> Any:
     """Construct and compile the LangGraph StateGraph."""
 
@@ -918,20 +1001,22 @@ def build_campaign_graph(runtime: AgentRuntime) -> Any:
         funcs, dispatch = _make_case_tools(ctx, runtime, tool_log, token_log)
         deadline = time.monotonic() + runtime.llm_timeout_sec
         plan_obj: CampaignPlan | None = None
+        use_legacy_call_gemini = ("call_gemini" in runtime.__dict__) or (
+            runtime.agent_provider == "gemini" and runtime._llm_client is None
+        )
+        schema_prompt = (
+            "Emit the final, strictly valid CampaignPlan JSON object matching all schema rules."
+        )
 
         try:
             if retries > 0 and ver_errors:
-                err_msg = (
-                    "Your previous CampaignPlan failed deterministic verification with these errors:\n"
-                    + "\n".join(f"- {e}" for e in ver_errors)
-                    + "\n\nFix EVERY error above and return a corrected valid CampaignPlan JSON. "
-                    "Remember: only cite exact source_ids from valid_source_ids, respect all caps and "
-                    "secondary limits, and ensure sum(allocations_usd) + unallocated_budget_usd == budget_usd."
-                )
                 messages.append(
-                    types.Content(role="user", parts=[types.Part.from_text(text=err_msg)])
+                    types.Content(
+                        role="user",
+                        parts=[types.Part.from_text(text=_build_verify_retry_prompt(ver_errors))],
+                    )
                 )
-            else:
+            elif use_legacy_call_gemini:
                 # Phase 1: Lightweight tool-routing loop using compact ~700-token summary
                 tool_messages: list[Any] = [
                     types.Content(
@@ -969,26 +1054,7 @@ def build_campaign_graph(runtime: AgentRuntime) -> Any:
                     for fc in fcalls:
                         fn_name = fc.name
                         fn_args = dict(fc.args or {})
-                        fn = dispatch.get(fn_name)
-                        if fn is None:
-                            out: dict[str, Any] = {"error": f"Unknown tool {fn_name!r}"}
-                            _emit_tool_event(
-                                tool_name=fn_name,
-                                args=fn_args,
-                                cache_hit=False,
-                                result_preview=out["error"],
-                            )
-                        else:
-                            try:
-                                out = fn(**fn_args)
-                            except Exception as exc:
-                                out = {"error": f"Tool execution error: {exc}"}
-                                _emit_tool_event(
-                                    tool_name=fn_name,
-                                    args=fn_args,
-                                    cache_hit=False,
-                                    result_preview=out["error"],
-                                )
+                        out = _execute_agent_tool(dispatch, fn_name, fn_args)
                         gathered_tools.append(
                             {"tool": fn_name, "args": fn_args, "output": out}
                         )
@@ -1016,53 +1082,130 @@ def build_campaign_graph(runtime: AgentRuntime) -> Any:
                             ],
                         )
                     )
+            else:
+                llm_client = runtime.get_structured_client()
+                if isinstance(llm_client, OpenAICompatibleProvider):
+                    oai_tool_messages: list[dict[str, Any]] = [
+                        {"role": "user", "content": format_tool_decision_prompt(ctx)}
+                    ]
+                    gathered_tools = []
+                    for _ in range(3):
+                        assistant_msg, parsed_calls, _, usage_ev = llm_client.generate_tool_turn(
+                            system_instruction=SYSTEM_PROMPT,
+                            messages=oai_tool_messages,
+                            tools=_OPENAI_AGENT_TOOLS,
+                            temperature=0.0,
+                            component="agent_tool_turn",
+                            case_id=case_id,
+                            usage_tracker=runtime.usage_tracker,
+                            deadline=deadline,
+                        )
+                        token_log.append(usage_ev)
+                        if not parsed_calls:
+                            break
+                        oai_tool_messages.append(
+                            {
+                                "role": "assistant",
+                                "content": assistant_msg.get("content") or "",
+                                "tool_calls": assistant_msg.get("tool_calls") or [],
+                            }
+                        )
+                        for tc in parsed_calls:
+                            fn_name = tc["name"]
+                            fn_args = dict(tc["args"])
+                            out = _execute_agent_tool(dispatch, fn_name, fn_args)
+                            gathered_tools.append(
+                                {"tool": fn_name, "args": fn_args, "output": out}
+                            )
+                            oai_tool_messages.append(
+                                {
+                                    "role": "tool",
+                                    "tool_call_id": tc["id"],
+                                    "content": json.dumps(
+                                        out,
+                                        ensure_ascii=False,
+                                        separators=(",", ":"),
+                                    ),
+                                }
+                            )
 
-            # Phase 2: Strict Pydantic structured output (CampaignPlan)
-            if plan_obj is None:
-                schema_prompt = (
-                    "Emit the final, strictly valid CampaignPlan JSON object matching all schema rules."
-                )
-                schema_messages = list(messages)
-                schema_messages.append(
-                    types.Content(role="user", parts=[types.Part.from_text(text=schema_prompt)])
-                )
-
-                for parse_try in range(2):
-                    struct_config = types.GenerateContentConfig(
-                        system_instruction=SYSTEM_PROMPT,
-                        temperature=0.0,
-                        response_mime_type="application/json",
-                        response_schema=CampaignPlan,
-                    )
-                    resp, _, usage_ev = runtime.call_gemini(
-                        contents=schema_messages,
-                        config=struct_config,
-                        component="agent_retry" if retries > 0 else "agent_plan",
-                        case_id=case_id,
-                        deadline=deadline,
-                    )
-                    token_log.append(usage_ev)
-                    try:
-                        parsed = getattr(resp, "parsed", None)
-                        if isinstance(parsed, CampaignPlan):
-                            plan_obj = parsed
-                        else:
-                            plan_obj = CampaignPlan.model_validate_json(resp.text)
-                        break
-                    except (ValidationError, ValueError) as exc:
-                        schema_messages.append(
+                    if gathered_tools:
+                        messages.append(
                             types.Content(
                                 role="user",
                                 parts=[
                                     types.Part.from_text(
-                                        text=f"JSON validation failed ({exc}). Return a strictly valid CampaignPlan."
+                                        text="Tool Evidence Gathered:\n"
+                                        + json.dumps(
+                                            gathered_tools,
+                                            ensure_ascii=False,
+                                            separators=(",", ":"),
+                                        )
                                     )
                                 ],
                             )
                         )
-                        if parse_try == 1:
-                            raise
-        except (TimeoutError, errors.APIError, RuntimeError, ConnectionError, OSError) as exc:
+
+            # Phase 2: Strict Pydantic structured output (CampaignPlan)
+            if plan_obj is None:
+                if use_legacy_call_gemini:
+                    schema_messages = list(messages)
+                    schema_messages.append(
+                        types.Content(role="user", parts=[types.Part.from_text(text=schema_prompt)])
+                    )
+
+                    for parse_try in range(2):
+                        struct_config = types.GenerateContentConfig(
+                            system_instruction=SYSTEM_PROMPT,
+                            temperature=0.0,
+                            response_mime_type="application/json",
+                            response_schema=CampaignPlan,
+                        )
+                        resp, _, usage_ev = runtime.call_gemini(
+                            contents=schema_messages,
+                            config=struct_config,
+                            component="agent_retry" if retries > 0 else "agent_plan",
+                            case_id=case_id,
+                            deadline=deadline,
+                        )
+                        token_log.append(usage_ev)
+                        try:
+                            parsed = getattr(resp, "parsed", None)
+                            if isinstance(parsed, CampaignPlan):
+                                plan_obj = parsed
+                            else:
+                                plan_obj = CampaignPlan.model_validate_json(resp.text)
+                            break
+                        except (ValidationError, ValueError) as exc:
+                            schema_messages.append(
+                                types.Content(
+                                    role="user",
+                                    parts=[
+                                        types.Part.from_text(
+                                            text=f"JSON validation failed ({exc}). Return a strictly valid CampaignPlan."
+                                        )
+                                    ],
+                                )
+                            )
+                            if parse_try == 1:
+                                raise
+                else:
+                    llm_client = runtime.get_structured_client()
+                    schema_history = list(messages)
+                    schema_history.append({"role": "user", "content": schema_prompt})
+                    gen_res = llm_client.generate_structured(
+                        system_instruction=SYSTEM_PROMPT,
+                        user_prompt=schema_history,
+                        response_schema=CampaignPlan,
+                        temperature=0.0,
+                        component="agent_retry" if retries > 0 else "agent_plan",
+                        case_id=case_id,
+                        usage_tracker=runtime.usage_tracker,
+                        deadline=deadline,
+                    )
+                    token_log.append(gen_res.usage_event)
+                    plan_obj = gen_res.parsed
+        except (TimeoutError, errors.APIError, httpx.HTTPError, RuntimeError, ConnectionError, OSError) as exc:
             plan_obj = _build_deterministic_fallback_plan(
                 ctx,
                 state.get("allocation_hint") or _compute_greedy_allocation_hint(ctx),
@@ -1131,6 +1274,7 @@ def build_campaign_graph(runtime: AgentRuntime) -> Any:
             "case_id": case_id,
             "campaign_id": req["campaign_id"],
             "as_of": req["as_of"],
+            "agent_provider": runtime.agent_provider,
             "saved_at": datetime.now(timezone.utc).isoformat(),
             "context_summary": {
                 "objective": req["objective"],

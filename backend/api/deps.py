@@ -13,6 +13,7 @@ from dotenv import load_dotenv
 from fastapi import Depends, HTTPException, Request, status
 
 from agent.graph import AgentRuntime
+from backend.services.llm_provider import StructuredLLMClient
 from tools.db_tools import DatasetStore, load_marketing_requests
 from tools.usage_tracker import UsageTracker
 
@@ -77,6 +78,7 @@ class AppSettings:
 
 
 AgentRuntimeFactory = Callable[[AppSettings, UsageTracker, int | None], AgentRuntime]
+EvalLLMFactory = Callable[[AppSettings, str | None, str | None], StructuredLLMClient]
 
 
 def configure_sqlite_wal(
@@ -235,3 +237,8 @@ def get_runtime_factory(request: Request) -> AgentRuntimeFactory:
     if factory is not None:
         return factory
     return create_agent_runtime
+
+
+def get_eval_llm_factory(request: Request) -> EvalLLMFactory | None:
+    """Return optional custom StructuredLLMClient factory for evaluator tests/overrides."""
+    return getattr(request.app.state, "eval_llm_factory", None)

@@ -1,40 +1,38 @@
 #!/usr/bin/env python3
-"""Whole-agent evaluator producing evaluation/evaluation.md and evaluation/usage_report.md."""
+"""Whole-agent evaluator producing evaluation/evaluation.md, evaluation/usage_report.md, and API verdicts."""
 
 from __future__ import annotations
 
 import argparse
 import csv
 import json
-import os
-import random
-import re
 import sys
-import time
 from collections import Counter
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Literal
 
-from dotenv import load_dotenv
-from google import genai
-from google.genai import errors, types
 from pydantic import BaseModel, Field
 
 REPO_ROOT = Path(__file__).resolve().parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from agent.graph import RateLimiter, _is_model_unavailable, _is_retryable_api_error  # noqa: E402
-from schemas import OUTPUT_CSV_COLUMNS  # noqa: E402
+from backend.services.llm_provider import (  # noqa: E402
+    DEFAULT_EVAL_MODELS,
+    RateLimiter,
+    StructuredLLMClient,
+    create_eval_llm_client,
+    get_configured_eval_models,
+    get_configured_eval_provider,
+    normalize_provider_name,
+)
+from schemas import OUTPUT_CSV_COLUMNS, CampaignPlan  # noqa: E402
 from tools.db_tools import DatasetStore, load_marketing_requests  # noqa: E402
 from tools.usage_tracker import UsageTracker, _estimate_cost_usd  # noqa: E402
 from tools.verifier import verify_campaign_plan  # noqa: E402
 
-_DEFAULT_EVAL_MODELS = (
-    "gemini-2.5-flash",
-    "gemini-2.5-flash-lite",
-    "gemini-3.1-flash-lite",
-)
+_DEFAULT_EVAL_MODELS = DEFAULT_EVAL_MODELS
 
 
 class CaseJudgeVerdict(BaseModel):
@@ -50,17 +48,44 @@ class BatchJudgeOutput(BaseModel):
     verdicts: list[CaseJudgeVerdict]
 
 
-def _get_eval_models() -> list[str]:
-    load_dotenv(REPO_ROOT / ".env", override=False)
-    raw = os.environ.get("GEMINI_EVAL_MODELS", "").strip()
-    if not raw:
-        return list(_DEFAULT_EVAL_MODELS)
-    return [m.strip() for m in raw.split(",") if m.strip()] or list(_DEFAULT_EVAL_MODELS)
+_JUDGE_SYSTEM_INSTRUCTION = (
+    "You are an independent QA auditor reviewing marketing agency campaign plans. "
+    "For each case in the batch, review the request question, context summary, tool calls, "
+    "and output plan (allocations, unallocated budget, creative_recommendations, comparisons, rationale). "
+    "Return one CaseJudgeVerdict per case_id judging:\n"
+    "- reasoning_quality: PASS if rationale and math align with objective, cutoff, and caps; WARN on minor omission; FAIL on clear error.\n"
+    "- creative_grounding: PASS if creative_recommendations cite valid media/segment details or N/A if creative_recommendations is empty and not needed; WARN/FAIL if ungrounded or missed when explicitly requested.\n"
+    "- test_feasibility: PASS if comparisons isolate varied/held_fixed and address cost/deadline when requested, or N/A if no comparison is present/needed; WARN/FAIL if flawed.\n"
+    "- judge_verdict: overall PASS, WARN, or FAIL."
+)
+
+
+def _get_eval_models(provider: str | None = None) -> list[str]:
+    norm = normalize_provider_name(provider, default=get_configured_eval_provider()) if provider else None
+    return get_configured_eval_models(provider=norm)
+
+
+def _parse_json_field(value: Any) -> Any:
+    if isinstance(value, str):
+        return json.loads(value)
+    return value
+
+
+def _resolve_out_row_from_trace(trace: dict[str, Any] | None) -> dict[str, Any] | None:
+    if not isinstance(trace, dict):
+        return None
+    csv_row = trace.get("csv_row")
+    if isinstance(csv_row, dict) and all(col in csv_row for col in OUTPUT_CSV_COLUMNS):
+        return dict(csv_row)
+    final_plan = trace.get("final_plan")
+    if isinstance(final_plan, dict):
+        return CampaignPlan.model_validate(final_plan).to_csv_row()
+    return None
 
 
 def _evaluate_deterministic_case(
     req: dict[str, str],
-    out_row: dict[str, str] | None,
+    out_row: dict[str, Any] | None,
     trace: dict[str, Any] | None,
     ctx: dict[str, Any],
 ) -> dict[str, Any]:
@@ -92,14 +117,14 @@ def _evaluate_deterministic_case(
             "decision_ok": False,
             "errors": evidence_errors + reasoning_errors + decision_errors,
             "warnings": [],
-            "retries_used": 0,
-            "tools_used": [],
+            "retries_used": int((trace or {}).get("retries_used", 0)),
+            "tools_used": [tc.get("tool") for tc in (trace or {}).get("tool_calls", []) if tc.get("tool")],
         }
 
     # Check evidence citations & funded scope grounding
     valid_ids = set(ctx["valid_source_ids"])
     try:
-        refs = json.loads(out_row["evidence_refs_json"])
+        refs = _parse_json_field(out_row["evidence_refs_json"])
         cited_ids = {r.get("source_id") for r in refs if isinstance(r, dict)}
         bad_ids = [sid for sid in cited_ids if sid and sid not in valid_ids]
         if bad_ids:
@@ -133,7 +158,7 @@ def _evaluate_deterministic_case(
 
     # Check A/B test coverage when completed comparisons exist
     try:
-        comps = json.loads(out_row["comparisons_json"])
+        comps = _parse_json_field(out_row["comparisons_json"])
         if ctx["ab_tests"]:
             analyzed_ids = {
                 c.get("comparison_id") for c in comps if c.get("status") == "analyzed"
@@ -164,7 +189,11 @@ def _evaluate_deterministic_case(
     if not verdict["passed"] and not decision_errors and not reasoning_errors and not evidence_errors:
         decision_errors.extend(verdict["errors"])
 
-    tools_used = [tc.get("tool") for tc in (trace or {}).get("tool_calls", [])]
+    tools_used = [
+        str(tc.get("tool"))
+        for tc in (trace or {}).get("tool_calls", [])
+        if tc.get("tool")
+    ]
     return {
         "case_id": cid,
         "evidence_ok": len(evidence_errors) == 0,
@@ -180,78 +209,248 @@ def _evaluate_deterministic_case(
 def _run_batched_llm_judge(
     *,
     batch_items: list[dict[str, Any]],
-    models: list[str],
-    rate_limiter: RateLimiter,
+    models: list[str] | None = None,
+    rate_limiter: RateLimiter | None = None,
     judge_tracker: UsageTracker,
+    llm_client: StructuredLLMClient | None = None,
+    eval_provider: str | None = None,
 ) -> dict[str, CaseJudgeVerdict]:
-    load_dotenv(REPO_ROOT / ".env", override=False)
-    api_key = os.environ.get("GEMINI_API_KEY")
-    if not api_key:
-        raise RuntimeError("GEMINI_API_KEY is required for LLM-judge checks")
-    client = genai.Client(
-        api_key=api_key,
-        http_options=types.HttpOptions(api_version="v1beta"),
-    )
-
-    system_inst = (
-        "You are an independent QA auditor reviewing marketing agency campaign plans. "
-        "For each case in the batch, review the request question, context summary, tool calls, "
-        "and output plan (allocations, unallocated budget, creative_recommendations, comparisons, rationale). "
-        "Return one CaseJudgeVerdict per case_id judging:\n"
-        "- reasoning_quality: PASS if rationale and math align with objective, cutoff, and caps; WARN on minor omission; FAIL on clear error.\n"
-        "- creative_grounding: PASS if creative_recommendations cite valid media/segment details or N/A if creative_recommendations is empty and not needed; WARN/FAIL if ungrounded or missed when explicitly requested.\n"
-        "- test_feasibility: PASS if comparisons isolate varied/held_fixed and address cost/deadline when requested, or N/A if no comparison is present/needed; WARN/FAIL if flawed.\n"
-        "- judge_verdict: overall PASS, WARN, or FAIL."
+    client = llm_client or create_eval_llm_client(
+        provider=eval_provider,
+        models=models,
+        rate_limiter=rate_limiter,
     )
     prompt = (
         "Evaluate each of the following cases and return BatchJudgeOutput with exactly one verdict per case_id.\n\n"
         + json.dumps(batch_items, ensure_ascii=False, separators=(",", ":"))
     )
+    try:
+        result = client.generate_structured(
+            system_instruction=_JUDGE_SYSTEM_INSTRUCTION,
+            user_prompt=prompt,
+            response_schema=BatchJudgeOutput,
+            temperature=0.0,
+            component="evaluator_llm_judge",
+            usage_tracker=judge_tracker,
+        )
+    except Exception as exc:
+        raise RuntimeError(f"LLM judge batch failed: {exc}") from exc
+    return {v.case_id: v for v in result.parsed.verdicts}
 
-    last_exc: Exception | None = None
-    for model_name in models:
-        for attempt in range(3):
-            rate_limiter.wait()
-            t0 = time.perf_counter()
-            try:
-                resp = client.models.generate_content(
-                    model=model_name,
-                    contents=[prompt],
-                    config=types.GenerateContentConfig(
-                        system_instruction=system_inst,
-                        temperature=0.0,
-                        response_mime_type="application/json",
-                        response_schema=BatchJudgeOutput,
+
+def evaluate_cases(
+    *,
+    requests: list[dict[str, str]],
+    dataset_dir: Path,
+    traces_dir: Path,
+    out_rows: dict[str, dict[str, Any]] | None = None,
+    allow_trace_row_fallback: bool = False,
+    run_llm_judge: bool = True,
+    batch_size: int = 10,
+    max_llm_batches: int | None = 5,
+    rpm: float = 60.0,
+    eval_provider: str | None = None,
+    eval_model: str | None = None,
+    llm_client: StructuredLLMClient | None = None,
+    store: DatasetStore | None = None,
+    progress_cb: Callable[[str], None] | None = None,
+) -> dict[str, Any]:
+    """Run deterministic checks and optional cross-provider LLM-judge evaluation."""
+    resolved_provider = (
+        normalize_provider_name(
+            eval_provider or getattr(llm_client, "provider_name", None),
+            default=get_configured_eval_provider(),
+        )
+    )
+    if eval_model and eval_model.strip():
+        resolved_models = [m.strip() for m in eval_model.split(",") if m.strip()]
+    elif llm_client is not None and getattr(llm_client, "models", None):
+        resolved_models = list(getattr(llm_client, "models"))
+    else:
+        resolved_models = _get_eval_models(resolved_provider)
+
+    active_store = store or DatasetStore(dataset_dir)
+    out_map = out_rows or {}
+    traces_by_cid: dict[str, dict[str, Any]] = {}
+    det_results: dict[str, dict[str, Any]] = {}
+    judge_inputs: list[dict[str, Any]] = []
+
+    for req in requests:
+        cid = req["case_id"]
+        trace_file = traces_dir / f"{cid}.json"
+        trace = (
+            json.loads(trace_file.read_text(encoding="utf-8"))
+            if trace_file.is_file()
+            else None
+        )
+        if trace is not None:
+            traces_by_cid[cid] = trace
+        ctx = active_store.build_case_context(req)
+        out_row: dict[str, Any] | None = out_map.get(cid)
+        if out_row is None and allow_trace_row_fallback:
+            out_row = _resolve_out_row_from_trace(trace)
+
+        det = _evaluate_deterministic_case(req, out_row, trace, ctx)
+        det_results[cid] = det
+
+        if out_row is not None and run_llm_judge:
+            judge_inputs.append(
+                {
+                    "case_id": cid,
+                    "objective": req["objective"],
+                    "budget_usd": req["budget_usd"],
+                    "as_of": req["as_of"],
+                    "question": req["question"],
+                    "tools_called": [
+                        {"tool": tc.get("tool"), "args": tc.get("args")}
+                        for tc in (trace or {}).get("tool_calls", [])
+                    ],
+                    "allocations": _parse_json_field(out_row["allocations_json"]),
+                    "unallocated_budget_usd": out_row["unallocated_budget_usd"],
+                    "creative_recommendations": _parse_json_field(
+                        out_row["creative_recommendations_json"]
                     ),
+                    "comparisons": _parse_json_field(out_row["comparisons_json"]),
+                    "rationale": out_row["rationale"],
+                }
+            )
+
+    judge_verdicts: dict[str, CaseJudgeVerdict] = {}
+    judge_tracker = UsageTracker(log_path=None)
+    judge_error: str | None = None
+
+    if run_llm_judge and judge_inputs:
+        try:
+            active_client = llm_client or create_eval_llm_client(
+                provider=resolved_provider,
+                models=resolved_models,
+                rate_limiter=RateLimiter(rpm=rpm),
+            )
+            bs = max(1, int(batch_size))
+            batches = [judge_inputs[i : i + bs] for i in range(0, len(judge_inputs), bs)]
+            if max_llm_batches and len(batches) > max_llm_batches:
+                step = len(batches) / max_llm_batches
+                batches = [batches[int(i * step)] for i in range(max_llm_batches)]
+            total_batches = len(batches)
+            for batch_no, batch in enumerate(batches, 1):
+                verdicts = _run_batched_llm_judge(
+                    batch_items=batch,
+                    judge_tracker=judge_tracker,
+                    llm_client=active_client,
                 )
-                latency_ms = (time.perf_counter() - t0) * 1000.0
-                judge_tracker.record_genai_response(
-                    component="evaluator_llm_judge",
-                    model=model_name,
-                    response=resp,
-                    latency_ms=latency_ms,
-                )
-                parsed = getattr(resp, "parsed", None)
-                if not isinstance(parsed, BatchJudgeOutput):
-                    parsed = BatchJudgeOutput.model_validate_json(resp.text)
-                return {v.case_id: v for v in parsed.verdicts}
-            except Exception as exc:
-                last_exc = exc
-                if _is_model_unavailable(exc):
-                    break
-                if _is_retryable_api_error(exc) and attempt < 2:
-                    m = re.search(
-                        r"retry\s*(?:in|delay)\s*[:=]?\s*([0-9]+(?:\.[0-9]+)?)\s*s",
-                        str(exc),
-                        re.I,
+                judge_verdicts.update(verdicts)
+                if progress_cb is not None:
+                    progress_cb(
+                        f"LLM-judge batch {batch_no}/{total_batches} complete ({len(verdicts)} verdicts)"
                     )
-                    delay = max(float(m.group(1)) if m else 0.0, 2.0 * (2**attempt)) + random.uniform(0.0, 0.5)
-                    time.sleep(delay)
-                    continue
-                if attempt == 2:
-                    break
-                raise
-    raise RuntimeError(f"LLM judge batch failed ({models}): {last_exc}") from last_exc
+        except Exception as exc:
+            judge_error = str(exc)
+            if progress_cb is not None:
+                progress_cb(
+                    f"LLM-judge skipped due to API limit/error: {exc}"
+                )
+
+    verdict_counts: Counter[str] = Counter()
+    ev_pass = reas_pass = dec_pass = judge_pass = judge_warn = judge_fail = 0
+    retry_counts: Counter[int] = Counter()
+    case_results: list[dict[str, Any]] = []
+
+    for req in requests:
+        cid = req["case_id"]
+        det = det_results[cid]
+        jv = judge_verdicts.get(cid)
+
+        if det["evidence_ok"]:
+            ev_pass += 1
+        if det["reasoning_ok"]:
+            reas_pass += 1
+        if det["decision_ok"]:
+            dec_pass += 1
+        retry_counts[det["retries_used"]] += 1
+
+        det_all_ok = det["evidence_ok"] and det["reasoning_ok"] and det["decision_ok"]
+        if jv is None:
+            judge_status: Literal["SKIPPED", "DET_ONLY", "EVALUATED"] = (
+                "SKIPPED" if not run_llm_judge else "DET_ONLY"
+            )
+            final_verdict: Literal["PASS", "PASS_WITH_WARNINGS", "FAIL"] = (
+                "PASS" if det_all_ok else "FAIL"
+            )
+            note = (
+                "; ".join(det["errors"])
+                if det["errors"]
+                else "All deterministic checks passed."
+            )
+        else:
+            judge_status = "EVALUATED"
+            if jv.judge_verdict == "PASS":
+                judge_pass += 1
+            elif jv.judge_verdict == "WARN":
+                judge_warn += 1
+            else:
+                judge_fail += 1
+
+            if not det_all_ok or jv.judge_verdict == "FAIL":
+                final_verdict = "FAIL"
+            elif jv.judge_verdict == "WARN" or det["warnings"]:
+                final_verdict = "PASS_WITH_WARNINGS"
+            else:
+                final_verdict = "PASS"
+            note = "; ".join(det["errors"]) if det["errors"] else jv.note
+
+        verdict_counts[final_verdict] += 1
+        case_results.append(
+            {
+                "case_id": cid,
+                "campaign_id": req["campaign_id"],
+                "final_verdict": final_verdict,
+                "evidence_ok": det["evidence_ok"],
+                "reasoning_ok": det["reasoning_ok"],
+                "decision_ok": det["decision_ok"],
+                "errors": det["errors"],
+                "warnings": det["warnings"],
+                "retries_used": det["retries_used"],
+                "tools_used": det["tools_used"],
+                "judge": jv,
+                "judge_status": judge_status,
+                "note": note,
+            }
+        )
+
+    return {
+        "case_results": case_results,
+        "traces_by_cid": traces_by_cid,
+        "eval_provider": resolved_provider,
+        "eval_models": resolved_models,
+        "judge_tracker": judge_tracker,
+        "judge_error": judge_error,
+        "summary": {
+            "total_cases": len(requests),
+            "evidence_pass_count": ev_pass,
+            "reasoning_pass_count": reas_pass,
+            "decision_pass_count": dec_pass,
+            "judge_pass_count": judge_pass,
+            "judge_warn_count": judge_warn,
+            "judge_fail_count": judge_fail,
+            "pass_count": verdict_counts["PASS"],
+            "pass_with_warnings_count": verdict_counts["PASS_WITH_WARNINGS"],
+            "fail_count": verdict_counts["FAIL"],
+            "retry_distribution": {str(k): v for k, v in sorted(retry_counts.items())},
+        },
+    }
+
+
+def _infer_provider_label(event: dict[str, Any], model: str) -> str:
+    extra = event.get("extra")
+    if isinstance(extra, dict):
+        prov = str(extra.get("provider") or "").lower()
+        if prov == "openai":
+            return "OpenAI-Compatible API"
+        if prov == "gemini":
+            return "Google Gemini API (google-genai)"
+    if "gemini" in model.lower():
+        return "Google Gemini API (google-genai)"
+    return "OpenAI-Compatible API"
 
 
 def _build_usage_report(
@@ -313,7 +512,7 @@ def _build_usage_report(
         bucket = by_model.setdefault(
             model,
             {
-                "provider": "Google Gemini API (google-genai)",
+                "provider": _infer_provider_label(ev, model),
                 "model": model,
                 "calls": 0,
                 "input_tokens": 0,
@@ -395,21 +594,42 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--requests", default=str(REPO_ROOT / "dataset" / "marketing_requests.csv")
     )
+    parser.add_argument("--dataset-dir", default=str(REPO_ROOT / "dataset"))
     parser.add_argument("--traces-dir", default=str(REPO_ROOT / "traces"))
     parser.add_argument("--eval-dir", default=str(REPO_ROOT / "evaluation"))
     parser.add_argument("--batch-size", type=int, default=10)
     parser.add_argument("--max-llm-batches", type=int, default=5)
     parser.add_argument("--rpm", type=float, default=60.0)
     parser.add_argument("--skip-llm-judge", action="store_true")
+    parser.add_argument(
+        "--eval-provider",
+        choices=["gemini", "openai"],
+        default=None,
+        help="Override EVAL_PROVIDER for LLM-judge ('gemini' or 'openai').",
+    )
+    parser.add_argument(
+        "--eval-model",
+        default=None,
+        help="Override EVAL_MODEL (single model or comma-separated fallback list).",
+    )
+    parser.add_argument(
+        "--case-id",
+        default=None,
+        help="Optional single case_id filter.",
+    )
     args = parser.parse_args(argv)
 
     output_path = Path(args.output).resolve()
     requests_path = Path(args.requests).resolve()
+    dataset_dir = Path(args.dataset_dir).resolve()
     traces_dir = Path(args.traces_dir).resolve()
     eval_dir = Path(args.eval_dir).resolve()
     eval_dir.mkdir(parents=True, exist_ok=True)
 
     requests = load_marketing_requests(requests_path)
+    if args.case_id:
+        requests = [r for r in requests if r["case_id"] == args.case_id]
+
     with output_path.open("r", encoding="utf-8", newline="") as f:
         reader = csv.DictReader(f)
         out_cols = list(reader.fieldnames or [])
@@ -417,132 +637,55 @@ def main(argv: list[str] | None = None) -> int:
 
     assert out_cols == list(OUTPUT_CSV_COLUMNS), f"Unexpected header in {output_path}: {out_cols}"
 
-    store = DatasetStore(REPO_ROOT / "dataset")
-    traces_by_cid: dict[str, dict[str, Any]] = {}
-    det_results: dict[str, dict[str, Any]] = {}
-    judge_inputs: list[dict[str, Any]] = []
+    result = evaluate_cases(
+        requests=requests,
+        dataset_dir=dataset_dir,
+        traces_dir=traces_dir,
+        out_rows=out_rows,
+        allow_trace_row_fallback=False,
+        run_llm_judge=not args.skip_llm_judge,
+        batch_size=args.batch_size,
+        max_llm_batches=args.max_llm_batches,
+        rpm=args.rpm,
+        eval_provider=args.eval_provider,
+        eval_model=args.eval_model,
+        progress_cb=lambda msg: print(msg, flush=True),
+    )
 
-    for req in requests:
-        cid = req["case_id"]
-        trace_file = traces_dir / f"{cid}.json"
-        trace = (
-            json.loads(trace_file.read_text(encoding="utf-8"))
-            if trace_file.is_file()
-            else None
-        )
-        if trace is not None:
-            traces_by_cid[cid] = trace
-        ctx = store.build_case_context(req)
-        out_row = out_rows.get(cid)
-        det = _evaluate_deterministic_case(req, out_row, trace, ctx)
-        det_results[cid] = det
-
-        if out_row is not None and not args.skip_llm_judge:
-            judge_inputs.append(
-                {
-                    "case_id": cid,
-                    "objective": req["objective"],
-                    "budget_usd": req["budget_usd"],
-                    "as_of": req["as_of"],
-                    "question": req["question"],
-                    "tools_called": [
-                        {"tool": tc.get("tool"), "args": tc.get("args")}
-                        for tc in (trace or {}).get("tool_calls", [])
-                    ],
-                    "allocations": json.loads(out_row["allocations_json"]),
-                    "unallocated_budget_usd": out_row["unallocated_budget_usd"],
-                    "creative_recommendations": json.loads(
-                        out_row["creative_recommendations_json"]
-                    ),
-                    "comparisons": json.loads(out_row["comparisons_json"]),
-                    "rationale": out_row["rationale"],
-                }
-            )
-
-    judge_verdicts: dict[str, CaseJudgeVerdict] = {}
-    judge_tracker = UsageTracker(log_path=None)
-    if not args.skip_llm_judge and judge_inputs:
-        models = _get_eval_models()
-        limiter = RateLimiter(rpm=args.rpm)
-        bs = max(1, args.batch_size)
-        # Sample evenly across all 500 cases if max_llm_batches caps total judge calls
-        batches = [judge_inputs[i : i + bs] for i in range(0, len(judge_inputs), bs)]
-        if args.max_llm_batches and len(batches) > args.max_llm_batches:
-            step = len(batches) / args.max_llm_batches
-            batches = [batches[int(i * step)] for i in range(args.max_llm_batches)]
-        total_batches = len(batches)
-        for batch_no, batch in enumerate(batches, 1):
-            try:
-                verdicts = _run_batched_llm_judge(
-                    batch_items=batch,
-                    models=models,
-                    rate_limiter=limiter,
-                    judge_tracker=judge_tracker,
-                )
-                judge_verdicts.update(verdicts)
-                print(f"LLM-judge batch {batch_no}/{total_batches} complete ({len(verdicts)} verdicts)", flush=True)
-            except Exception as exc:
-                print(f"LLM-judge batch {batch_no}/{total_batches} skipped due to API limit/error: {exc}", flush=True)
-                break
-
-    # Combine deterministic + judge verdicts per scored case_id
-    verdict_counts = Counter()
-    ev_pass = reas_pass = dec_pass = judge_pass = 0
-    retry_counts = Counter()
-
+    summary = result["summary"]
+    n = summary["total_cases"]
     table_rows: list[str] = []
-    for req in requests:
-        cid = req["case_id"]
-        det = det_results[cid]
-        jv = judge_verdicts.get(cid)
-
-        if det["evidence_ok"]:
-            ev_pass += 1
-        if det["reasoning_ok"]:
-            reas_pass += 1
-        if det["decision_ok"]:
-            dec_pass += 1
-        retry_counts[det["retries_used"]] += 1
-
-        det_all_ok = det["evidence_ok"] and det["reasoning_ok"] and det["decision_ok"]
+    for item in result["case_results"]:
+        jv: CaseJudgeVerdict | None = item["judge"]
         if jv is None:
-            j_label = "SKIPPED" if args.skip_llm_judge else "DET_ONLY"
-            final_verdict = "PASS" if det_all_ok else "FAIL"
-            note = "; ".join(det["errors"]) if det["errors"] else "All deterministic checks passed."
+            j_label = item["judge_status"]
         else:
             j_label = f"{jv.judge_verdict} (R:{jv.reasoning_quality}/C:{jv.creative_grounding}/T:{jv.test_feasibility})"
-            if jv.judge_verdict == "PASS":
-                judge_pass += 1
-            if not det_all_ok or jv.judge_verdict == "FAIL":
-                final_verdict = "FAIL"
-            elif jv.judge_verdict == "WARN" or det["warnings"]:
-                final_verdict = "PASS_WITH_WARNINGS"
-            else:
-                final_verdict = "PASS"
-            note = "; ".join(det["errors"]) if det["errors"] else jv.note
-
-        verdict_counts[final_verdict] += 1
-        tools_str = ", ".join(det["tools_used"]) if det["tools_used"] else "none"
-        safe_note = note.replace("|", "\\|").replace("\n", " ")
+        tools_str = ", ".join(item["tools_used"]) if item["tools_used"] else "none"
+        safe_note = item["note"].replace("|", "\\|").replace("\n", " ")
         table_rows.append(
-            f"| `{cid}` | **{final_verdict}** | {'PASS' if det['evidence_ok'] else 'FAIL'} | "
-            f"{'PASS' if det['reasoning_ok'] else 'FAIL'} | {'PASS' if det['decision_ok'] else 'FAIL'} | "
-            f"{j_label} | {det['retries_used']} | {tools_str} | {safe_note} |"
+            f"| `{item['case_id']}` | **{item['final_verdict']}** | {'PASS' if item['evidence_ok'] else 'FAIL'} | "
+            f"{'PASS' if item['reasoning_ok'] else 'FAIL'} | {'PASS' if item['decision_ok'] else 'FAIL'} | "
+            f"{j_label} | {item['retries_used']} | {tools_str} | {safe_note} |"
         )
 
-    n = len(requests)
+    retry_dict = {int(k): v for k, v in summary["retry_distribution"].items()}
     eval_md_lines = [
         f"# Whole-Agent Evaluation Report ({n} Scored Cases)",
         "",
         "## Summary",
         "",
         f"- **Scored cases evaluated**: {n}",
-        f"- **Deterministic Evidence pass**: {ev_pass}/{n} ({100.0 * ev_pass / max(1, n):.1f}%)",
-        f"- **Deterministic Reasoning pass**: {reas_pass}/{n} ({100.0 * reas_pass / max(1, n):.1f}%)",
-        f"- **Deterministic Decision pass**: {dec_pass}/{n} ({100.0 * dec_pass / max(1, n):.1f}%)",
-        f"- **Verifier retry distribution**: {dict(sorted(retry_counts.items()))}",
-        f"- **LLM-Judge PASS**: {judge_pass}/{n}" if not args.skip_llm_judge else "- **LLM-Judge**: skipped (`--skip-llm-judge`)",
-        f"- **Final Verdict Breakdown**: `PASS`={verdict_counts['PASS']}, `PASS_WITH_WARNINGS`={verdict_counts['PASS_WITH_WARNINGS']}, `FAIL`={verdict_counts['FAIL']}",
+        f"- **Deterministic Evidence pass**: {summary['evidence_pass_count']}/{n} ({100.0 * summary['evidence_pass_count'] / max(1, n):.1f}%)",
+        f"- **Deterministic Reasoning pass**: {summary['reasoning_pass_count']}/{n} ({100.0 * summary['reasoning_pass_count'] / max(1, n):.1f}%)",
+        f"- **Deterministic Decision pass**: {summary['decision_pass_count']}/{n} ({100.0 * summary['decision_pass_count'] / max(1, n):.1f}%)",
+        f"- **Verifier retry distribution**: {retry_dict}",
+        (
+            f"- **LLM-Judge PASS**: {summary['judge_pass_count']}/{n} (`{result['eval_provider']}`: `{', '.join(result['eval_models'])}`)"
+            if not args.skip_llm_judge
+            else "- **LLM-Judge**: skipped (`--skip-llm-judge`)"
+        ),
+        f"- **Final Verdict Breakdown**: `PASS`={summary['pass_count']}, `PASS_WITH_WARNINGS`={summary['pass_with_warnings_count']}, `FAIL`={summary['fail_count']}",
         "",
         "## Per-Case Verdicts",
         "",
@@ -557,7 +700,7 @@ def main(argv: list[str] | None = None) -> int:
 
     usage_md = _build_usage_report(
         requests=requests,
-        traces_by_cid=traces_by_cid,
+        traces_by_cid=result["traces_by_cid"],
         traces_dir=traces_dir,
     )
     usage_md_path = eval_dir / "usage_report.md"
@@ -565,7 +708,10 @@ def main(argv: list[str] | None = None) -> int:
 
     print(f"Wrote {eval_md_path} ({n} case verdicts)")
     print(f"Wrote {usage_md_path}")
-    print(f"Verdict summary: {dict(verdict_counts)}")
+    print(
+        "Verdict summary: "
+        f"{{'PASS': {summary['pass_count']}, 'PASS_WITH_WARNINGS': {summary['pass_with_warnings_count']}, 'FAIL': {summary['fail_count']}}}"
+    )
     return 0
 
 
