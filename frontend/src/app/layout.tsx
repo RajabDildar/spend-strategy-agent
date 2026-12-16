@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { BarChart3 } from "lucide-react";
 import { BackendStatusBanner } from "@/components/BackendStatusBanner";
+import { NavLinks } from "@/components/NavLinks";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import "./globals.css";
 
@@ -41,14 +42,7 @@ export default function RootLayout({
                 </div>
               </Link>
 
-              <nav aria-label="Primary" className="hidden items-center gap-1 sm:flex">
-                <Link
-                  href="/"
-                  className="rounded-lg bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-900 dark:bg-slate-800 dark:text-white"
-                >
-                  Campaigns &amp; Cases
-                </Link>
-              </nav>
+              <NavLinks />
             </div>
 
             <div className="flex items-center gap-2.5">

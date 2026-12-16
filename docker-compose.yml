@@ -1,0 +1,63 @@
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    ports:
+      - "8000:8000"
+    environment:
+      PORT: "8000"
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      AGENT_PROVIDER: ${AGENT_PROVIDER:-gemini}
+      AGENT_MODEL: ${AGENT_MODEL:-}
+      EVAL_PROVIDER: ${EVAL_PROVIDER:-gemini}
+      EVAL_MODEL: ${EVAL_MODEL:-}
+      GEMINI_RPM_LIMIT: ${GEMINI_RPM_LIMIT:-30}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
+      RATE_LIMIT_ENABLED: ${RATE_LIMIT_ENABLED:-true}
+      RATE_LIMIT_ALLOCATE: ${RATE_LIMIT_ALLOCATE:-8/hour}
+      RATE_LIMIT_UPLOAD: ${RATE_LIMIT_UPLOAD:-10/hour}
+      SPEND_DATASET_DIR: /app/dataset
+      SPEND_TRACES_DIR: /app/traces
+      SPEND_CACHE_PATH: /app/cache/creative_cache.json
+      SPEND_UPLOADS_DIR: /app/uploads
+    volumes:
+      - backend_dataset:/app/dataset
+      - backend_traces:/app/traces
+      - backend_cache:/app/cache
+      - backend_uploads:/app/uploads
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python3",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health')",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
+    ports:
+      - "3000:3000"
+    environment:
+      PORT: "3000"
+      HOSTNAME: 0.0.0.0
+    depends_on:
+      backend:
+        condition: service_healthy
+
+volumes:
+  backend_dataset:
+  backend_traces:
+  backend_cache:
+  backend_uploads:

@@ -1,6 +1,7 @@
 import type { components } from "./schema";
 
 export type HealthResponse = components["schemas"]["HealthResponse"];
+export type ModelUsageBreakdown = components["schemas"]["ModelUsageBreakdown"];
 export type CampaignSummary = components["schemas"]["CampaignSummary"];
 export type CampaignListResponse = components["schemas"]["CampaignListResponse"];
 export type CaseSummary = components["schemas"]["CaseSummary"];
@@ -35,6 +36,12 @@ export type SessionExpiredErrorResponse = components["schemas"]["SessionExpiredE
 export type MediaUploadResponse = components["schemas"]["MediaUploadResponse"];
 export type CreativeInspectionResult = components["schemas"]["CreativeInspectionResult"];
 export type TimestampedScene = components["schemas"]["TimestampedScene"];
+export type EvaluateRequest = components["schemas"]["EvaluateRequest"];
+export type EvaluateResponse = components["schemas"]["EvaluateResponse"];
+export type EvaluateSummaryModel = components["schemas"]["EvaluateSummaryModel"];
+export type EvaluateCaseVerdict = components["schemas"]["EvaluateCaseVerdict"];
+export type EvaluateJudgeVerdictModel = components["schemas"]["EvaluateJudgeVerdictModel"];
+export type EvaluateJudgeUsageModel = components["schemas"]["EvaluateJudgeUsageModel"];
 
 export interface SSERunStartedPayload {
   run_id: string;
@@ -298,6 +305,20 @@ export async function uploadMediaCreative(
   return requestJson<MediaUploadResponse>("/api/v1/media/upload", {
     method: "POST",
     body: formData,
+    signal,
+  });
+}
+
+export async function runEvaluation(
+  req: Partial<EvaluateRequest> = {},
+  signal?: AbortSignal,
+): Promise<EvaluateResponse> {
+  return requestJson<EvaluateResponse>("/api/v1/evaluate", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(req),
     signal,
   });
 }

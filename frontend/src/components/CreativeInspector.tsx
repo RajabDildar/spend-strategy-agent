@@ -109,6 +109,7 @@ export function CreativeInspector({
   const [isDragging, setIsDragging] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [uploadRateLimited, setUploadRateLimited] = useState(false);
   const [uploadAdId, setUploadAdId] = useState("");
   const [uploadAdCopy, setUploadAdCopy] = useState("");
   const [uploadCta, setUploadCta] = useState("");
@@ -247,6 +248,8 @@ export function CreativeInspector({
     if (uploadCta.trim()) formData.append("cta", uploadCta.trim());
 
     setUploading(true);
+    setUploadError(null);
+    setUploadRateLimited(false);
     try {
       const resp = await uploadMediaCreative(formData);
       setUploadedCreatives((prev) => {
@@ -257,7 +260,14 @@ export function CreativeInspector({
       setActiveSeekLabel(null);
     } catch (err) {
       if (err instanceof ApiError) {
-        setUploadError(`HTTP ${err.status}: ${err.detail}`);
+        if (err.status === 429) {
+          setUploadRateLimited(true);
+          const retryHint =
+            err.retryAfterSeconds !== null ? ` Retry in ~${err.retryAfterSeconds}s.` : "";
+          setUploadError(`Public demo upload limit reached. ${err.detail}${retryHint}`);
+        } else {
+          setUploadError(`HTTP ${err.status}: ${err.detail}`);
+        }
       } else {
         setUploadError(err instanceof Error ? err.message : "Media upload failed.");
       }
@@ -753,9 +763,19 @@ export function CreativeInspector({
         {uploadError && (
           <div
             role="alert"
-            className="mt-3 flex items-start gap-2 rounded-xl border border-rose-300 bg-rose-50 p-3 text-xs text-rose-900 dark:border-rose-500/40 dark:bg-rose-950/50 dark:text-rose-200"
+            className={`mt-3 flex items-start gap-2 rounded-xl border p-3 text-xs ${
+              uploadRateLimited
+                ? "border-amber-300 bg-amber-50 text-amber-950 dark:border-amber-500/40 dark:bg-amber-950/50 dark:text-amber-200"
+                : "border-rose-300 bg-rose-50 text-rose-900 dark:border-rose-500/40 dark:bg-rose-950/50 dark:text-rose-200"
+            }`}
           >
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" />
+            <AlertCircle
+              className={`mt-0.5 h-4 w-4 shrink-0 ${
+                uploadRateLimited
+                  ? "text-amber-600 dark:text-amber-400"
+                  : "text-rose-600 dark:text-rose-400"
+              }`}
+            />
             <span>{uploadError}</span>
           </div>
         )}

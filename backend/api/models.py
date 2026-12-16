@@ -32,6 +32,17 @@ class DatasetHealthInfo(BaseModel):
     missing_files: list[str]
 
 
+class ModelUsageBreakdown(BaseModel):
+    model: str
+    provider: str = "gemini"
+    calls: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cached_tokens: int = 0
+    total_tokens: int = 0
+    estimated_cost_usd: float = 0.0
+
+
 class CacheStatsInfo(BaseModel):
     creative_cache_exists: bool
     creative_cache_entries: int
@@ -40,6 +51,18 @@ class CacheStatsInfo(BaseModel):
     usage_total_tokens: int
     usage_estimated_cost_usd: float
     session_model_calls: int
+    usage_input_tokens: int = 0
+    usage_output_tokens: int = 0
+    usage_cached_tokens: int = 0
+    usage_cache_hits_count: int = 0
+    usage_by_model: list[ModelUsageBreakdown] = Field(default_factory=list)
+
+
+class RateLimitErrorResponse(BaseModel):
+    """HTTP 429 payload returned when public-demo per-IP quota is exceeded."""
+
+    error_code: Literal["RATE_LIMIT_EXCEEDED"] = "RATE_LIMIT_EXCEEDED"
+    detail: str
 
 
 class HealthResponse(BaseModel):

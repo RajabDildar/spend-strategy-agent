@@ -1,0 +1,26 @@
+services:
+  - type: web
+    name: spend-strategy-api
+    runtime: docker
+    dockerfilePath: ./backend/Dockerfile
+    plan: free
+    healthCheckPath: /api/v1/health
+    autoDeploy: true
+    envVars:
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: AGENT_PROVIDER
+        value: gemini
+      - key: EVAL_PROVIDER
+        value: gemini
+      - key: GEMINI_RPM_LIMIT
+        value: "30"
+      - key: CORS_ORIGINS
+        # Replace with your deployed Vercel URL (e.g., https://spend-strategy-agent.vercel.app)
+        value: http://localhost:3000
+      - key: RATE_LIMIT_ENABLED
+        value: "true"
+      - key: RATE_LIMIT_ALLOCATE
+        value: 8/hour
+      - key: RATE_LIMIT_UPLOAD
+        value: 10/hour

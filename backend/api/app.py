@@ -8,6 +8,7 @@ from typing import AsyncIterator
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from slowapi.errors import RateLimitExceeded
 
 from backend.api.deps import (
     AgentRuntimeFactory,
@@ -16,6 +17,7 @@ from backend.api.deps import (
     MediaInspectorFactory,
     build_backend_state,
 )
+from backend.api.rate_limit import build_limiter, rate_limit_exceeded_handler
 from backend.api.routes import (
     allocate_router,
     campaigns_router,
@@ -49,10 +51,10 @@ def create_app(
 
     application = FastAPI(
         title="Spend Strategy Agent API",
-        version="2.0.0",
+        version="3.0.0",
         description=(
             "Campaign intelligence, temporal cutoff inspection (`as_of`), "
-            "live LangGraph SSE streaming allocation, and trace audit API for Spend Strategy Agent."
+            "live LangGraph SSE streaming allocation, HITL approval, and trace audit API for Spend Strategy Agent."
         ),
         lifespan=lifespan,
     )
@@ -60,6 +62,8 @@ def create_app(
     application.state.runtime_factory = runtime_factory
     application.state.eval_llm_factory = eval_llm_factory
     application.state.media_inspector_factory = media_inspector_factory
+    application.state.limiter = build_limiter(resolved_for_cors)
+    application.add_exception_handler(RateLimitExceeded, rate_limit_exceeded_handler)
 
     application.add_middleware(
         CORSMiddleware,
@@ -79,7 +83,7 @@ def create_app(
     async def root() -> dict[str, str]:
         return {
             "service": "spend-strategy-agent",
-            "version": "2.0.0",
+            "version": "3.0.0",
             "docs": "/docs",
             "openapi": "/openapi.json",
             "health": "/api/v1/health",

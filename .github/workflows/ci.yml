@@ -9,6 +9,8 @@ on:
 jobs:
   offline-tests:
     runs-on: ubuntu-latest
+    env:
+      RATE_LIMIT_ENABLED: "false"
 
     steps:
       - name: Check out repository
@@ -48,3 +50,9 @@ jobs:
 
       - name: Run HITL approval gate and SQLite checkpoint API tests
         run: python3 tests/test_api_hitl.py
+
+      - name: Run CORS enforcement API tests
+        run: python3 tests/test_api_cors.py
+
+      - name: Run slowapi rate-limiting and usage breakdown tests
+        run: python3 tests/test_api_rate_limit.py

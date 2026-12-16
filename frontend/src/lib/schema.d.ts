@@ -541,6 +541,28 @@ export interface components {
             usage_estimated_cost_usd: number;
             /** Session Model Calls */
             session_model_calls: number;
+            /**
+             * Usage Input Tokens
+             * @default 0
+             */
+            usage_input_tokens: number;
+            /**
+             * Usage Output Tokens
+             * @default 0
+             */
+            usage_output_tokens: number;
+            /**
+             * Usage Cached Tokens
+             * @default 0
+             */
+            usage_cached_tokens: number;
+            /**
+             * Usage Cache Hits Count
+             * @default 0
+             */
+            usage_cache_hits_count: number;
+            /** Usage By Model */
+            usage_by_model?: components["schemas"]["ModelUsageBreakdown"][];
         };
         /** CampaignBriefModel */
         CampaignBriefModel: {
@@ -1174,6 +1196,46 @@ export interface components {
              */
             total_tokens: number;
         };
+        /** ModelUsageBreakdown */
+        ModelUsageBreakdown: {
+            /** Model */
+            model: string;
+            /**
+             * Provider
+             * @default gemini
+             */
+            provider: string;
+            /**
+             * Calls
+             * @default 0
+             */
+            calls: number;
+            /**
+             * Input Tokens
+             * @default 0
+             */
+            input_tokens: number;
+            /**
+             * Output Tokens
+             * @default 0
+             */
+            output_tokens: number;
+            /**
+             * Cached Tokens
+             * @default 0
+             */
+            cached_tokens: number;
+            /**
+             * Total Tokens
+             * @default 0
+             */
+            total_tokens: number;
+            /**
+             * Estimated Cost Usd
+             * @default 0
+             */
+            estimated_cost_usd: number;
+        };
         /** ModelsInfo */
         ModelsInfo: {
             /**
@@ -1328,6 +1390,20 @@ export interface components {
              * @enum {string}
              */
             status: "confirmed" | "pending" | "unavailable" | "partial_window" | "projected";
+        };
+        /**
+         * RateLimitErrorResponse
+         * @description HTTP 429 payload returned when public-demo per-IP quota is exceeded.
+         */
+        RateLimitErrorResponse: {
+            /**
+             * Error Code
+             * @default RATE_LIMIT_EXCEEDED
+             * @constant
+             */
+            error_code: "RATE_LIMIT_EXCEEDED";
+            /** Detail */
+            detail: string;
         };
         /**
          * ResumeAllocationRequest
@@ -1809,6 +1885,15 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
+            /** @description Public-demo per-IP allocation quota exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RateLimitErrorResponse"];
+                };
+            };
         };
     };
     allocate_stream_api_v1_allocate_stream_post: {
@@ -1841,6 +1926,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Public-demo per-IP allocation quota exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RateLimitErrorResponse"];
                 };
             };
         };
@@ -1983,6 +2077,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Public-demo per-IP upload quota exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RateLimitErrorResponse"];
                 };
             };
         };

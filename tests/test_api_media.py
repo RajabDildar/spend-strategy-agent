@@ -48,6 +48,7 @@ def _make_settings(tmp_path: Path, dataset_dir: Path | None = None) -> AppSettin
         cache_path=cache_path,
         usage_log_path=usage_log,
         uploads_dir=uploads_dir,
+        rate_limit_enabled=False,
     )
 
 

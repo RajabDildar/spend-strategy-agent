@@ -2,9 +2,13 @@
 
 [![CI](https://github.com/RajabDildar/spend-strategy-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/RajabDildar/spend-strategy-agent/actions/workflows/ci.yml)
 
-A verifiable, multimodal marketing budget allocation agent built with **LangGraph**, **Pydantic v2**, **SQLite**, and **Google Gemini** (`google-genai`).
+A full-stack, verifiable, multimodal marketing budget allocation platform (**v3.0**) built with **LangGraph**, **FastAPI (SSE)**, **Next.js (App Router)**, **Pydantic v2**, **SQLite**, and **Google Gemini / OpenAI-compatible** providers.
 
-Given a client request with a decision cutoff date (`as_of`), remaining campaign budget, primary optimization objective (`cost_per_outcome`, `max_confirmed_outcomes`, or `net_value`), and a safety guardrail metric (`secondary_metric` limit), the agent synthesizes read-only SQLite evidence, markdown campaign briefs, and actual creative images/videos into a strictly verified, citation-grounded budget allocation plan.
+> **Live Demo & Walkthrough (Post-Deploy Setup):**
+> - **Live Dashboard (Vercel):** _Add your `https://<your-app>.vercel.app` URL here after deploying `frontend/`_
+> - **Demo Recording:** _Embed your 60–90s GIF/video here (`![Spend Strategy Agent Demo](docs/demo.gif)`) showing the `as_of` Time-Travel Slider, live SSE LangGraph stream, clickable video timestamp inspector, and HITL approval gate._
+
+Given a client request with a decision cutoff date (`as_of`), remaining campaign budget, primary optimization objective (`cost_per_outcome`, `max_confirmed_outcomes`, or `net_value`), and a safety guardrail metric (`secondary_metric` limit), the agent synthesizes read-only SQLite evidence, markdown campaign briefs, and actual creative images/videos into a strictly verified, citation-grounded budget allocation plan — with real-time LangGraph SSE streaming, interactive `as_of` time-travel, Human-in-the-Loop (`interrupt`) approval gates, and cross-provider evaluation.
 
 ---
 
@@ -17,7 +21,7 @@ Performance marketing decisions frequently fail in production due to subtle data
 3. **Simpson's Paradox in Reporting**: Averaging per-delivery rates or percentages instead of pooling raw numerators and denominators (`sum(spend) / sum(outcomes)`, `100 * sum(numerator) / sum(denominator)`).
 4. **Hard Constraint Violations**: Overrunning per-scope or per-ad caps, funding ineligible placements or competitor (`peer`) creatives, subtracting proposed A/B test costs from rollout unallocated budget, or hallucinating non-existent `source_id` citations.
 
-`spend-strategy-agent` solves these by isolating all data retrieval and metric math inside deterministic SQLite query layers, routing creative and experiment analysis through a tool-augmented LangGraph agent, and gating every plan through a deterministic verifier retry loop before persisting traces and generating audit reports.
+`spend-strategy-agent` solves these by isolating all data retrieval and metric math inside deterministic SQLite query layers, routing creative and experiment analysis through a tool-augmented LangGraph agent, gating every plan through a deterministic verifier retry loop (plus optional HITL `interrupt()` approval), and exposing both a CLI runner and a streaming FastAPI + Next.js agency dashboard.
 
 ---
 
@@ -25,48 +29,48 @@ Performance marketing decisions frequently fail in production due to subtle data
 
 ```mermaid
 flowchart LR
-    Req["Request CSV + SQLite DBs + Briefs"] --> Load["load_context_node (as_of cutoff + pooled math)"]
-    Load --> Agent["agent_node (Gemini + Tools)"]
-    Tools["Tools: inspect_creative_media / get_peer_benchmarks / recheck_ab_test"] <--> Agent
+    UI["Next.js 15 Dashboard (Vercel)\n/, /cases/[id], /evaluate"] -->|"Direct REST & SSE\n(NEXT_PUBLIC_API_URL)"| API["FastAPI + slowapi (Render Docker)\nCORS + Per-IP Rate Limits"]
+    API --> Load["load_context_node\n(as_of cutoff + pooled math)"]
+    DB[("Read-Only SQLite DBs\n(?mode=ro) + Briefs")] --> Load
+    Load --> Agent["agent_node\n(Gemini / OpenAI-compatible)"]
+    Tools["Tools: inspect_creative_media /\nget_peer_benchmarks / recheck_ab_test"] <--> Agent
     MediaCache[("cache/creative_cache.json")] <--> Tools
-    Agent --> Verify["verify_node (Deterministic Verifier)"]
+    Agent --> Verify["verify_node\n(Deterministic Verifier)"]
     Verify -->|"Failed & retries <= 2"| Agent
-    Verify -->|"Passed or max retries"| Trace["save_trace_node (traces/<case_id>.json)"]
-    Trace --> Out["output.csv"]
-    Out --> Eval["evaluator.py (Deterministic Checks + Batched LLM-as-a-Judge)"]
-    Trace --> Eval
-    Eval --> Reports["evaluation/evaluation.md + evaluation/usage_report.md"]
+    Verify -->|"Above HITL threshold"| Gate["approval_gate_node\n(LangGraph interrupt + SqliteSaver)"]
+    Gate -->|"Reject + feedback"| Agent
+    Gate -->|"Approved"| Trace["save_trace_node\n(traces/<case_id>.json)"]
+    Verify -->|"Passed"| Trace
+    Trace --> Eval["evaluator.py & /evaluate\n(Deterministic + Cross-Provider Judge)"]
 ```
 
 ### Repository Layout
 
 ```text
 spend-strategy-agent/
-├── main.py                  # Parallel CLI runner producing output.csv and per-case traces
-├── evaluator.py             # Two-tier deterministic + Gemini LLM-as-a-Judge evaluator
-├── schemas.py               # Strict Pydantic v2 CampaignPlan and compact CSV serializers
+├── backend/
+│   ├── Dockerfile           # python:3.11-slim Render/Compose backend image
+│   ├── start.sh             # Auto-seeds demo dataset when empty + starts Uvicorn
+│   ├── api/                 # FastAPI app, CORS, slowapi rate limits, REST & SSE routes
+│   └── services/            # Provider abstraction, SSE stream runner, SQLite checkpointer
+├── frontend/
+│   ├── Dockerfile           # Multi-stage Node 22 standalone Next.js build
+│   └── src/                 # App Router UI (/, /cases/[id], /evaluate), Recharts, SSE hooks
 ├── agent/
-│   ├── graph.py             # Compiled LangGraph StateGraph, retry loop, rate limiter & fallback
+│   ├── graph.py             # Compiled LangGraph StateGraph, HITL interrupt, retry & fallback
 │   └── prompts.py           # System rules and compact CaseContext / tool-routing prompts
 ├── tools/
 │   ├── db_tools.py          # Read-only SQLite loader with strict as_of cutoff & pooled metric math
 │   ├── media_inspector.py   # Multimodal image/carousel/video inspector with disk cache & fallback
 │   ├── usage_tracker.py     # Thread-safe token & cost tracker (JSONL + per-model summaries)
 │   └── verifier.py          # Deterministic guardrail, budget, cap, schema & citation verifier
-├── tests/
-│   ├── test_tools.py        # Cutoff integrity, verifier negative checks, and edge-case tests
-│   ├── test_media_unit.py   # Offline multimodal upload, retry/fallback, and cache-hit tests
-│   └── test_agent_offline.py# Pydantic serialization and LangGraph verify->retry routing tests
-├── scripts/
-│   ├── seed_demo_data.py    # Self-contained 4-case synthetic demo dataset + 2 PNG generator
-│   ├── inspect_dataset.py   # Read-only SQLite, CSV, brief, and media inventory inspector
-│   ├── smoke_media.py       # Single image/video smoke check for MediaInspector
-│   └── compare_samples.py   # Accuracy and status diff checker against sample_output.csv
-├── .github/
-│   └── workflows/ci.yml     # Python 3.11 CI running demo seeder + offline test suites
-├── evaluation/
-│   ├── evaluation.md        # 500-case evaluation summary & per-case verdicts
-│   └── usage_report.md      # Token and cost breakdown across Gemini models
+├── main.py                  # Parallel CLI runner producing output.csv and per-case traces
+├── evaluator.py             # Two-tier deterministic + cross-provider LLM-as-a-Judge evaluator
+├── schemas.py               # Strict Pydantic v2 CampaignPlan and compact CSV serializers
+├── scripts/                 # seed_demo_data.py, inspect_dataset.py, smoke_media.py, compare_samples.py
+├── tests/                   # Offline agent, media, CORS, SSE, HITL, provider & rate-limit tests
+├── docker-compose.yml       # Local 1-command full-stack (backend :8000 + frontend :3000)
+├── render.yaml              # Render Free Docker Web Service Blueprint
 ├── requirements.txt
 ├── .env.example
 └── LICENSE
@@ -115,7 +119,26 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-### 2. 1-Command Demo Quickstart (Zero External Data)
+### 2. Full-Stack Web Dashboard (Docker Compose — 1 Command)
+
+Launch the FastAPI backend (`:8000`, auto-seeding demo data if empty) and Next.js dashboard (`:3000`) together:
+
+```bash
+docker compose up --build
+```
+
+Then open [http://localhost:3000](http://localhost:3000) (or [http://localhost:3000/evaluate](http://localhost:3000/evaluate) for the evaluation & token cost dashboard).
+
+### 3. Local Dev Mode (Backend + Frontend)
+
+```bash
+python3 scripts/seed_demo_data.py
+uvicorn backend.api.app:app --reload --port 8000
+# In a second terminal:
+cd frontend && cp .env.example .env.local && npm install && npm run dev
+```
+
+### 4. 1-Command CLI Demo Quickstart (Zero External Data)
 
 Generate a self-contained 4-case synthetic demo dataset inside `dataset/` (`demo_01`–`demo_04`, all 8 SQLite databases, briefs, and 2 synthetic PNG creatives; kept gitignored) and run the full pipeline immediately:
 
@@ -139,6 +162,18 @@ Environment variables supported in `.env`:
 - `GEMINI_AGENT_MODELS`: Comma-separated model fallback order for the LangGraph agent.
 - `GEMINI_EVAL_MODELS`: Comma-separated model fallback order for the batched evaluator.
 - `GEMINI_RPM_LIMIT`: Default requests-per-minute pacing limit (`30`; `0` disables pacing).
+- `CORS_ORIGINS`: Comma-separated allowed browser origins for FastAPI CORS (default: `http://localhost:3000`).
+- `RATE_LIMIT_ENABLED`: Enable per-IP `slowapi` quota protection (`true` default; `false` in CI).
+- `RATE_LIMIT_ALLOCATE`: Per-IP quota across `POST /api/v1/allocate` and `/allocate/stream` (default: `8/hour`).
+- `RATE_LIMIT_UPLOAD`: Per-IP quota on `POST /api/v1/media/upload` (default: `10/hour`).
+
+---
+
+## Cloud Deployment (Render + Vercel)
+
+1. **Backend on Render (`render.yaml`)**: Create a Render Blueprint pointing to this repo (`spend-strategy-api`, Docker free plan, `/api/v1/health` check). Add `GEMINI_API_KEY` in Render environment variables and note your `https://<service>.onrender.com` URL.
+2. **Frontend on Vercel (`frontend/`)**: Import the repo in Vercel, set **Root Directory** to `frontend`, set `NEXT_PUBLIC_API_URL=https://<your-render-service>.onrender.com`, and deploy (do **not** proxy SSE through Next.js Route Handlers).
+3. **Wire CORS**: Set `CORS_ORIGINS=https://<your-app>.vercel.app` in Render so browser SSE requests from Vercel succeed directly.
 
 ### 4. Run the Agent (Full or Custom Input)
 

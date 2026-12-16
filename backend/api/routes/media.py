@@ -24,7 +24,8 @@ from backend.api.deps import (
     get_settings,
     get_usage_tracker,
 )
-from backend.api.models import MediaUploadResponse, MediaUsageModel
+from backend.api.models import MediaUploadResponse, MediaUsageModel, RateLimitErrorResponse
+from backend.api.rate_limit import enforce_upload_rate_limit
 from tools.media_inspector import (
     ALLOWED_SERVED_MEDIA_EXTENSIONS,
     MAX_MEDIA_UPLOAD_BYTES,
@@ -325,6 +326,13 @@ def _resolve_media_for_serving(raw_filename: str, settings: AppSettings) -> Path
     "/media/upload",
     response_model=MediaUploadResponse,
     summary="Upload an image or short MP4 creative and inspect it via MediaInspector",
+    dependencies=[Depends(enforce_upload_rate_limit)],
+    responses={
+        429: {
+            "description": "Public-demo per-IP upload quota exceeded",
+            "model": RateLimitErrorResponse,
+        }
+    },
 )
 async def upload_media(
     file: UploadFile = File(..., description="Creative image (png, jpg, webp) or MP4 video (max 20 MB)"),

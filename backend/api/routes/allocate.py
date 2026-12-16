@@ -19,10 +19,12 @@ from backend.api.deps import (
 from backend.api.models import (
     AllocateRequest,
     AllocateResponse,
+    RateLimitErrorResponse,
     ResumeAllocationRequest,
     ResumeAllocationResponse,
     SessionExpiredErrorResponse,
 )
+from backend.api.rate_limit import enforce_allocate_rate_limit
 from backend.services.checkpoint_store import AsyncCompatibleSqliteSaver
 from backend.services.stream_runner import (
     SSE_RESPONSE_HEADERS,
@@ -60,6 +62,13 @@ async def _prepare_allocation_and_runtime(
     "/allocate",
     response_model=AllocateResponse,
     summary="Run LangGraph campaign allocation synchronously",
+    dependencies=[Depends(enforce_allocate_rate_limit)],
+    responses={
+        429: {
+            "description": "Public-demo per-IP allocation quota exceeded",
+            "model": RateLimitErrorResponse,
+        }
+    },
 )
 async def allocate_sync(
     req: AllocateRequest,
@@ -78,6 +87,7 @@ async def allocate_sync(
 @router.post(
     "/allocate/stream",
     summary="Stream live LangGraph campaign allocation via Server-Sent Events (SSE)",
+    dependencies=[Depends(enforce_allocate_rate_limit)],
     responses={
         200: {
             "description": "Server-Sent Events stream of live LangGraph execution events",
@@ -86,7 +96,11 @@ async def allocate_sync(
                     "schema": {"type": "string"},
                 }
             },
-        }
+        },
+        429: {
+            "description": "Public-demo per-IP allocation quota exceeded",
+            "model": RateLimitErrorResponse,
+        },
     },
 )
 async def allocate_stream(

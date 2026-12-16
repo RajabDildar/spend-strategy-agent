@@ -26,6 +26,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 _SAFE_CASE_ID_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
 
 _DEFAULT_CORS_ORIGINS = ("http://localhost:3000",)
+_DEFAULT_RATE_LIMIT_ALLOCATE = "8/hour"
+_DEFAULT_RATE_LIMIT_UPLOAD = "10/hour"
 
 
 def _parse_cors_origins(raw: str | None) -> list[str]:
@@ -33,6 +35,17 @@ def _parse_cors_origins(raw: str | None) -> list[str]:
         return list(_DEFAULT_CORS_ORIGINS)
     origins = [origin.strip().rstrip("/") for origin in raw.split(",") if origin.strip()]
     return origins or list(_DEFAULT_CORS_ORIGINS)
+
+
+def _parse_bool_env(raw: str | None, *, default: bool) -> bool:
+    if raw is None or not raw.strip():
+        return default
+    norm = raw.strip().lower()
+    if norm in ("1", "true", "yes", "on"):
+        return True
+    if norm in ("0", "false", "no", "off"):
+        return False
+    return default
 
 
 @dataclass(frozen=True)
@@ -45,6 +58,24 @@ class AppSettings:
     usage_log_path: Path
     cors_origins: list[str] = field(default_factory=lambda: list(_DEFAULT_CORS_ORIGINS))
     uploads_dir: Path = field(default_factory=lambda: (REPO_ROOT / "uploads").resolve())
+    rate_limit_enabled: bool = field(
+        default_factory=lambda: _parse_bool_env(
+            os.environ.get("RATE_LIMIT_ENABLED"),
+            default=True,
+        )
+    )
+    rate_limit_allocate: str = field(
+        default_factory=lambda: (
+            os.environ.get("RATE_LIMIT_ALLOCATE", _DEFAULT_RATE_LIMIT_ALLOCATE).strip()
+            or _DEFAULT_RATE_LIMIT_ALLOCATE
+        )
+    )
+    rate_limit_upload: str = field(
+        default_factory=lambda: (
+            os.environ.get("RATE_LIMIT_UPLOAD", _DEFAULT_RATE_LIMIT_UPLOAD).strip()
+            or _DEFAULT_RATE_LIMIT_UPLOAD
+        )
+    )
 
     @classmethod
     def from_env(cls) -> "AppSettings":
@@ -77,6 +108,18 @@ class AppSettings:
         if raw_cors is None or not raw_cors.strip():
             raw_cors = os.environ.get("SPEND_CORS_ORIGINS")
         cors_origins = _parse_cors_origins(raw_cors)
+        rate_limit_enabled = _parse_bool_env(
+            os.environ.get("RATE_LIMIT_ENABLED"),
+            default=True,
+        )
+        rate_limit_allocate = (
+            os.environ.get("RATE_LIMIT_ALLOCATE", _DEFAULT_RATE_LIMIT_ALLOCATE).strip()
+            or _DEFAULT_RATE_LIMIT_ALLOCATE
+        )
+        rate_limit_upload = (
+            os.environ.get("RATE_LIMIT_UPLOAD", _DEFAULT_RATE_LIMIT_UPLOAD).strip()
+            or _DEFAULT_RATE_LIMIT_UPLOAD
+        )
         return cls(
             dataset_dir=dataset_dir,
             traces_dir=traces_dir,
@@ -84,6 +127,9 @@ class AppSettings:
             usage_log_path=usage_log_path,
             cors_origins=cors_origins,
             uploads_dir=uploads_dir,
+            rate_limit_enabled=rate_limit_enabled,
+            rate_limit_allocate=rate_limit_allocate,
+            rate_limit_upload=rate_limit_upload,
         )
 
 
