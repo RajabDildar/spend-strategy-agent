@@ -9,17 +9,26 @@ from typing import AsyncIterator
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from backend.api.deps import AppSettings, build_backend_state
-from backend.api.routes import campaigns_router, evaluate_router, health_router
+from backend.api.deps import AgentRuntimeFactory, AppSettings, build_backend_state
+from backend.api.routes import (
+    allocate_router,
+    campaigns_router,
+    evaluate_router,
+    health_router,
+)
 
 
-def create_app(settings: AppSettings | None = None) -> FastAPI:
+def create_app(
+    settings: AppSettings | None = None,
+    runtime_factory: AgentRuntimeFactory | None = None,
+) -> FastAPI:
     """Create and configure the FastAPI application instance."""
     resolved_for_cors = settings or AppSettings.from_env()
 
     @asynccontextmanager
     async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
         app_instance.state.settings_override = settings
+        app_instance.state.runtime_factory = runtime_factory
         app_instance.state.backend = await asyncio.to_thread(build_backend_state, settings)
         yield
 
@@ -27,12 +36,13 @@ def create_app(settings: AppSettings | None = None) -> FastAPI:
         title="Spend Strategy Agent API",
         version="2.0.0",
         description=(
-            "Read-only campaign intelligence, temporal cutoff inspection (`as_of`), "
-            "and trace audit API for Spend Strategy Agent."
+            "Campaign intelligence, temporal cutoff inspection (`as_of`), "
+            "live LangGraph SSE streaming allocation, and trace audit API for Spend Strategy Agent."
         ),
         lifespan=lifespan,
     )
     application.state.settings_override = settings
+    application.state.runtime_factory = runtime_factory
 
     application.add_middleware(
         CORSMiddleware,
@@ -44,6 +54,7 @@ def create_app(settings: AppSettings | None = None) -> FastAPI:
 
     application.include_router(health_router)
     application.include_router(campaigns_router)
+    application.include_router(allocate_router)
     application.include_router(evaluate_router)
 
     @application.get("/", include_in_schema=False)

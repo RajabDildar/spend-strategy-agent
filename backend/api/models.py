@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import math
+from datetime import date
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from schemas import CampaignPlan, PrimaryMetric, ScopeRef, SecondaryMetric
 
@@ -394,3 +396,126 @@ class TraceResponse(BaseModel):
     final_plan: CampaignPlan | None = None
     csv_row: dict[str, Any] | None = None
     token_usage: TraceTokenUsage
+
+
+class AllocateRequest(BaseModel):
+    """Request body for POST /api/v1/allocate and POST /api/v1/allocate/stream."""
+
+    case_id: str = Field(..., min_length=1, description="Target case_id from marketing_requests.csv")
+    as_of_override: date | None = Field(
+        default=None,
+        description="Optional cutoff date override (YYYY-MM-DD) for live what-if evaluation",
+    )
+    budget_override_usd: float | None = Field(
+        default=None,
+        ge=0.0,
+        description="Optional budget override in USD (>= 0) for live what-if evaluation",
+    )
+    max_verify_retries: int | None = Field(
+        default=None,
+        ge=0,
+        le=5,
+        description="Optional override for maximum deterministic verifier retries",
+    )
+
+    @field_validator("case_id")
+    @classmethod
+    def _strip_non_empty_case_id(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("case_id must be a non-empty string")
+        return cleaned
+
+    @field_validator("budget_override_usd")
+    @classmethod
+    def _check_finite_budget(cls, value: float | None) -> float | None:
+        if value is not None and not math.isfinite(value):
+            raise ValueError("budget_override_usd must be a finite number")
+        return value
+
+
+class AllocateUsageSummary(BaseModel):
+    model: str | None = None
+    models: list[str] = Field(default_factory=list)
+    calls_count: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    total_tokens: int = 0
+    estimated_cost_usd: float = 0.0
+
+
+class AllocateTraceSummary(BaseModel):
+    run_id: str
+    case_id: str
+    campaign_id: str
+    default_as_of: str
+    effective_as_of: str
+    as_of_overridden: bool
+    default_budget_usd: float
+    effective_budget_usd: float
+    budget_overridden: bool
+    retries_used: int = 0
+    tool_calls_count: int = 0
+    tool_calls: list[dict[str, Any]] = Field(default_factory=list)
+    verifier_result: VerifierAuditModel
+    verification_history: list[VerifierAuditModel] = Field(default_factory=list)
+    fallback_used: bool = False
+    saved_at: str | None = None
+    trace_file: str | None = None
+
+
+class AllocateResponse(BaseModel):
+    """Synchronous allocation result returned by POST /api/v1/allocate."""
+
+    run_id: str
+    case_id: str
+    plan: CampaignPlan
+    usage: AllocateUsageSummary
+    fallback_used: bool
+    trace_summary: AllocateTraceSummary
+
+
+class SSERunStartedPayload(BaseModel):
+    run_id: str
+    case_id: str
+    as_of: str
+    budget_usd: float
+    timestamp: str
+
+
+class SSENodeCompletedPayload(BaseModel):
+    node: str
+    duration_ms: float
+    summary: dict[str, Any] = Field(default_factory=dict)
+
+
+class SSEToolCalledPayload(BaseModel):
+    tool_name: str
+    args: dict[str, Any] = Field(default_factory=dict)
+    cache_hit: bool = False
+    result_preview: str = ""
+
+
+class SSEVerifierResultPayload(BaseModel):
+    passed: bool
+    retry_count: int
+    errors: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+    checks: dict[str, bool] = Field(default_factory=dict)
+
+
+class SSERunCompletedPayload(BaseModel):
+    run_id: str
+    case_id: str
+    plan: CampaignPlan
+    usage: AllocateUsageSummary
+    fallback_used: bool
+    retries_used: int = 0
+    verifier_result: VerifierAuditModel | None = None
+
+
+class SSERunErrorPayload(BaseModel):
+    error_code: str
+    message: str
+    run_id: str | None = None
+    case_id: str | None = None

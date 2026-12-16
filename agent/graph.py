@@ -19,6 +19,12 @@ from google.genai import errors, types
 from langgraph.graph import END, START, StateGraph
 from pydantic import ValidationError
 
+try:
+    from langgraph.config import get_stream_writer
+except ImportError:  # pragma: no cover
+    def get_stream_writer() -> Any:
+        return lambda _payload: None
+
 from schemas import CampaignPlan
 from tools.db_tools import DatasetStore, project_reservation_net_value
 from tools.media_inspector import MediaInspector
@@ -508,6 +514,91 @@ class AgentRuntime:
         ) from last_exc
 
 
+def _truncate_preview(text: str, limit: int = 240) -> str:
+    cleaned = " ".join(text.split())
+    if len(cleaned) <= limit:
+        return cleaned
+    return cleaned[: limit - 3].rstrip() + "..."
+
+
+def format_tool_preview(
+    tool_name: str,
+    args: dict[str, Any],
+    *,
+    payload: dict[str, Any] | None = None,
+    result_counts: dict[str, Any] | None = None,
+    found: bool | None = None,
+) -> str:
+    """Build a concise bounded preview string for tool_called SSE events."""
+    if tool_name == "inspect_creative_media":
+        res = payload or {}
+        if "error" in res:
+            return _truncate_preview(str(res["error"]))
+        inspection = res.get("inspection") or {}
+        summary = str(inspection.get("concise_summary") or "").strip()
+        kind = inspection.get("media_kind") or "media"
+        cta = inspection.get("visible_cta")
+        ad_id = str(args.get("ad_id") or "")
+        preview = f"[{kind}] {summary}" if summary else f"[{kind}] inspected {ad_id}"
+        if cta:
+            preview = f"{preview} (CTA: {cta})"
+        return _truncate_preview(preview)
+
+    if tool_name == "get_peer_benchmarks":
+        if result_counts is not None:
+            peer_ads_cnt = result_counts.get("peer_ads", 0)
+            peer_deliv_cnt = result_counts.get("peer_deliveries", 0)
+        else:
+            res = payload or {}
+            peer_ads_cnt = len(res.get("peer_ads") or [])
+            peer_deliv_cnt = len(res.get("peer_deliveries") or [])
+        return _truncate_preview(
+            f"Loaded {peer_ads_cnt} peer ads and {peer_deliv_cnt} peer deliveries."
+        )
+
+    if tool_name == "recheck_ab_test":
+        comp_id = str(args.get("comparison_id") or "")
+        res = payload or {}
+        if "error" in res:
+            return _truncate_preview(str(res["error"]))
+        if res.get("arms") is not None:
+            arms_desc = ", ".join(a["arm_id"] for a in res["arms"])
+            return _truncate_preview(
+                f"A/B test {comp_id} ({len(res['arms'])} arms: {arms_desc}; "
+                f"reported_on={res.get('reported_on')})"
+            )
+        if found:
+            return _truncate_preview(f"Retrieved A/B test {comp_id}.")
+        return _truncate_preview(
+            f"A/B test {comp_id!r} not found or not reported by as_of."
+        )
+
+    return _truncate_preview(json.dumps(payload or args, ensure_ascii=False))
+
+
+def _emit_tool_event(
+    *,
+    tool_name: str,
+    args: dict[str, Any],
+    cache_hit: bool,
+    result_preview: str,
+) -> None:
+    """Emit a live tool_called event to LangGraph's custom stream when streaming."""
+    try:
+        writer = get_stream_writer()
+        writer(
+            {
+                "type": "tool_called",
+                "tool_name": tool_name,
+                "args": args,
+                "cache_hit": cache_hit,
+                "result_preview": _truncate_preview(result_preview),
+            }
+        )
+    except Exception:
+        pass
+
+
 def _make_case_tools(
     case_context: dict[str, Any],
     runtime: AgentRuntime,
@@ -530,7 +621,14 @@ def _make_case_tools(
         """Inspect the image or MP4 video creative attached to ad_id using multimodal vision."""
         ad = all_ads.get(ad_id)
         if ad is None:
-            return {"error": f"ad_id {ad_id!r} not found in campaign ads"}
+            err_payload = {"error": f"ad_id {ad_id!r} not found in campaign ads"}
+            _emit_tool_event(
+                tool_name="inspect_creative_media",
+                args={"ad_id": ad_id},
+                cache_hit=False,
+                result_preview=err_payload["error"],
+            )
+            return err_payload
         seg_hint = segs_by_ad.get(ad_id)
         with runtime.usage_tracker._lock:
             before_idx = len(runtime.usage_tracker.events)
@@ -566,6 +664,16 @@ def _make_case_tools(
                 "result": payload,
             }
         )
+        _emit_tool_event(
+            tool_name="inspect_creative_media",
+            args={"ad_id": ad_id},
+            cache_hit=bool(result["cache_hit"]),
+            result_preview=format_tool_preview(
+                "inspect_creative_media",
+                {"ad_id": ad_id},
+                payload=payload,
+            ),
+        )
         return payload
 
     def get_peer_benchmarks() -> dict[str, Any]:
@@ -578,15 +686,26 @@ def _make_case_tools(
                 "when goal, audience, offer, and measurement window match."
             ),
         }
+        counts = {
+            "peer_ads": len(case_context["peer_ads"]),
+            "peer_deliveries": len(case_context["peer_deliveries"]),
+        }
         tool_log.append(
             {
                 "tool": "get_peer_benchmarks",
                 "args": {},
-                "result_counts": {
-                    "peer_ads": len(case_context["peer_ads"]),
-                    "peer_deliveries": len(case_context["peer_deliveries"]),
-                },
+                "result_counts": counts,
             }
+        )
+        _emit_tool_event(
+            tool_name="get_peer_benchmarks",
+            args={},
+            cache_hit=False,
+            result_preview=format_tool_preview(
+                "get_peer_benchmarks",
+                {},
+                result_counts=counts,
+            ),
         )
         return payload
 
@@ -606,6 +725,17 @@ def _make_case_tools(
                 "args": {"comparison_id": comparison_id},
                 "found": ab is not None,
             }
+        )
+        _emit_tool_event(
+            tool_name="recheck_ab_test",
+            args={"comparison_id": comparison_id},
+            cache_hit=False,
+            result_preview=format_tool_preview(
+                "recheck_ab_test",
+                {"comparison_id": comparison_id},
+                payload=payload,
+                found=ab is not None,
+            ),
         )
         return payload
 
@@ -842,11 +972,23 @@ def build_campaign_graph(runtime: AgentRuntime) -> Any:
                         fn = dispatch.get(fn_name)
                         if fn is None:
                             out: dict[str, Any] = {"error": f"Unknown tool {fn_name!r}"}
+                            _emit_tool_event(
+                                tool_name=fn_name,
+                                args=fn_args,
+                                cache_hit=False,
+                                result_preview=out["error"],
+                            )
                         else:
                             try:
                                 out = fn(**fn_args)
                             except Exception as exc:
                                 out = {"error": f"Tool execution error: {exc}"}
+                                _emit_tool_event(
+                                    tool_name=fn_name,
+                                    args=fn_args,
+                                    cache_hit=False,
+                                    result_preview=out["error"],
+                                )
                         gathered_tools.append(
                             {"tool": fn_name, "args": fn_args, "output": out}
                         )

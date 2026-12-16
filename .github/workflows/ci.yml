@@ -36,3 +36,6 @@ jobs:
 
       - name: Run FastAPI campaign API tests
         run: python3 tests/test_api_campaigns.py
+
+      - name: Run FastAPI LangGraph SSE streaming tests
+        run: python3 tests/test_api_stream.py

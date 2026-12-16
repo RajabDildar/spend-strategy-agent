@@ -4,28 +4,17 @@ from __future__ import annotations
 
 import asyncio
 import json
-import re
 
 from fastapi import APIRouter, Depends, HTTPException, status
 
-from backend.api.deps import AppSettings, get_settings
+from backend.api.deps import AppSettings, get_settings, validate_case_id
 from backend.api.models import TraceResponse
 
 router = APIRouter(prefix="/api/v1", tags=["traces"])
 
-_SAFE_CASE_ID_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
-
 
 def _load_trace_sync(settings: AppSettings, case_id: str) -> TraceResponse:
-    if (
-        not _SAFE_CASE_ID_RE.fullmatch(case_id)
-        or ".." in case_id
-        or case_id.startswith(".")
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Invalid case_id format: {case_id!r}",
-        )
+    validate_case_id(case_id)
 
     traces_root = settings.traces_dir.resolve()
     trace_path = (traces_root / f"{case_id}.json").resolve()

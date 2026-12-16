@@ -3,17 +3,21 @@
 from __future__ import annotations
 
 import os
+import re
 import sqlite3
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from dotenv import load_dotenv
 from fastapi import Depends, HTTPException, Request, status
 
+from agent.graph import AgentRuntime
 from tools.db_tools import DatasetStore, load_marketing_requests
 from tools.usage_tracker import UsageTracker
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+_SAFE_CASE_ID_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
 
 _DEFAULT_CORS_ORIGINS = (
     "http://localhost:3000",
@@ -70,6 +74,9 @@ class AppSettings:
             usage_log_path=usage_log_path,
             cors_origins=cors_origins,
         )
+
+
+AgentRuntimeFactory = Callable[[AppSettings, UsageTracker, int | None], AgentRuntime]
 
 
 def configure_sqlite_wal(
@@ -185,3 +192,46 @@ def ensure_dataset_ready_or_503(dataset_dir: Path) -> None:
                 "Run `python3 scripts/seed_demo_data.py` to generate demo data."
             ),
         )
+
+
+def validate_case_id(case_id: str) -> str:
+    """Validate case_id contains only path-safe identifier characters."""
+    if (
+        not _SAFE_CASE_ID_RE.fullmatch(case_id)
+        or ".." in case_id
+        or case_id.startswith(".")
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Invalid case_id format: {case_id!r}",
+        )
+    return case_id
+
+
+def create_agent_runtime(
+    settings: AppSettings,
+    usage_tracker: UsageTracker,
+    max_verify_retries: int | None = None,
+) -> AgentRuntime:
+    """Construct a default AgentRuntime bound to AppSettings paths."""
+    raw_rpm = os.environ.get("GEMINI_RPM_LIMIT", "30").strip()
+    try:
+        rpm = float(raw_rpm) if raw_rpm else 30.0
+    except ValueError:
+        rpm = 30.0
+    return AgentRuntime(
+        dataset_dir=settings.dataset_dir,
+        traces_dir=settings.traces_dir,
+        cache_path=settings.cache_path,
+        usage_tracker=usage_tracker,
+        rpm=rpm,
+        max_verify_retries=max_verify_retries if max_verify_retries is not None else 2,
+    )
+
+
+def get_runtime_factory(request: Request) -> AgentRuntimeFactory:
+    """Return configured AgentRuntime factory (or default create_agent_runtime)."""
+    factory = getattr(request.app.state, "runtime_factory", None)
+    if factory is not None:
+        return factory
+    return create_agent_runtime
