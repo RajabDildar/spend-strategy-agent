@@ -1,0 +1,349 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-17T15:23:00Z",
+  "title": "Design System: Spend Strategy Agent",
+  "extensions": {
+    "colorMeta": {
+      "studio-cobalt": {
+        "role": "primary",
+        "displayName": "Studio Cobalt",
+        "canonical": "#1D4ED8",
+        "tonalRamp": ["#000533", "#03196A", "#0D33A9", "#2355E0", "#4A80FF", "#85ACFF", "#BBD1FF", "#E7EFFF"]
+      },
+      "studio-cobalt-hover": {
+        "role": "primary",
+        "displayName": "Studio Cobalt Hover",
+        "canonical": "#1E40AF",
+        "tonalRamp": ["#02082D", "#0A1E5F", "#1B3A98", "#335BCC", "#5481F5", "#87ABFF", "#BCD1FF", "#E7EFFF"]
+      },
+      "cobalt-wash": {
+        "role": "primary",
+        "displayName": "Cobalt Wash",
+        "canonical": "#EFF4FF",
+        "tonalRamp": ["#0C0D10", "#24262C", "#42454D", "#62666F", "#858993", "#AAAEB7", "#CED1D7", "#EDEEF2"]
+      },
+      "cobalt-rule": {
+        "role": "primary",
+        "displayName": "Cobalt Rule",
+        "canonical": "#BFDBFE",
+        "tonalRamp": ["#060E17", "#1A2738", "#324660", "#4F6887", "#728BAC", "#99B0CD", "#C2D3E8", "#E6F0FC"]
+      },
+      "studio-paper": {
+        "role": "neutral",
+        "displayName": "Studio Paper",
+        "canonical": "#F8F8F6",
+        "tonalRamp": ["#0D0D0D", "#262625", "#454544", "#666664", "#898987", "#AEAEAC", "#D1D1D0", "#EEEEEE"]
+      },
+      "sheet-white": {
+        "role": "neutral",
+        "displayName": "Sheet White",
+        "canonical": "#FFFFFF",
+        "tonalRamp": ["#0D0D0D", "#262626", "#454545", "#666666", "#898989", "#AEAEAE", "#D1D1D1", "#EEEEEE"]
+      },
+      "stone-surface": {
+        "role": "neutral",
+        "displayName": "Stone Surface",
+        "canonical": "#F2F2EE",
+        "tonalRamp": ["#0D0D0C", "#272725", "#454542", "#666663", "#898986", "#AEAEAB", "#D1D1CF", "#EEEEED"]
+      },
+      "stone-muted": {
+        "role": "neutral",
+        "displayName": "Stone Muted",
+        "canonical": "#EBEBE5",
+        "tonalRamp": ["#0D0D0C", "#272724", "#454541", "#666661", "#898984", "#AEAEA9", "#D1D1CE", "#EEEEEC"]
+      },
+      "hairline-rule": {
+        "role": "neutral",
+        "displayName": "Hairline Rule",
+        "canonical": "#E5E5E0",
+        "tonalRamp": ["#0D0D0C", "#272724", "#454542", "#666662", "#898985", "#AEAEAA", "#D1D1CE", "#EEEEED"]
+      },
+      "control-border": {
+        "role": "neutral",
+        "displayName": "Control Border",
+        "canonical": "#CFCFC7",
+        "tonalRamp": ["#0D0D0B", "#272723", "#454540", "#67675F", "#8A8A82", "#AEAEA8", "#D1D1CC", "#EFEFEC"]
+      },
+      "carbon-ink": {
+        "role": "neutral",
+        "displayName": "Carbon Ink",
+        "canonical": "#141619",
+        "tonalRamp": ["#0C0D0E", "#252629", "#434548", "#64666A", "#87898D", "#ACAEB2", "#CFD1D4", "#EDEEF0"]
+      },
+      "graphite-ink": {
+        "role": "neutral",
+        "displayName": "Graphite Ink",
+        "canonical": "#4E5561",
+        "tonalRamp": ["#0B0D11", "#23272D", "#3F454F", "#5F6673", "#828A97", "#A7AEBA", "#CCD1DA", "#ECEFF4"]
+      },
+      "slate-muted-ink": {
+        "role": "neutral",
+        "displayName": "Slate Muted Ink",
+        "canonical": "#68707D",
+        "tonalRamp": ["#0B0D11", "#22272E", "#3F4550", "#5F6773", "#818A97", "#A7AEBA", "#CCD1DA", "#EBEFF4"]
+      },
+      "pass-emerald": {
+        "role": "semantic",
+        "displayName": "Pass Emerald",
+        "canonical": "#047857",
+        "tonalRamp": ["#00120A", "#002F20", "#00523A", "#067958", "#3E9D7A", "#74C0A1", "#ABDFC7", "#D9F7E9"]
+      },
+      "pass-tint": {
+        "role": "semantic",
+        "displayName": "Pass Tint",
+        "canonical": "#ECFDF5",
+        "tonalRamp": ["#0A0E0C", "#202925", "#3C4843", "#5B6A63", "#7E8D86", "#A4B2AB", "#CAD4CF", "#EAF0ED"]
+      },
+      "pass-rule": {
+        "role": "semantic",
+        "displayName": "Pass Rule",
+        "canonical": "#A7F3D0",
+        "tonalRamp": ["#001209", "#002F1F", "#09523A", "#297658", "#509A7B", "#80BEA1", "#B1DDC8", "#DCF6E9"]
+      },
+      "warn-ochre": {
+        "role": "semantic",
+        "displayName": "Warn Ochre",
+        "canonical": "#B45309",
+        "tonalRamp": ["#1B0700", "#411900", "#703000", "#A24800", "#CD6A2C", "#ED9565", "#FFC1A1", "#FFEADF"]
+      },
+      "warn-tint": {
+        "role": "semantic",
+        "displayName": "Warn Tint",
+        "canonical": "#FFFBEB",
+        "tonalRamp": ["#0E0D09", "#28261F", "#48453A", "#6A6659", "#8D897B", "#B1AEA1", "#D3D1C8", "#F0EEE9"]
+      },
+      "warn-rule": {
+        "role": "semantic",
+        "displayName": "Warn Rule",
+        "canonical": "#FDE68A",
+        "tonalRamp": ["#120D00", "#2F2600", "#524400", "#786500", "#9E8827", "#C0AE63", "#DED19E", "#F6EFD1"]
+      },
+      "fail-crimson": {
+        "role": "semantic",
+        "displayName": "Fail Crimson",
+        "canonical": "#B91C1C",
+        "tonalRamp": ["#230001", "#4F0003", "#860008", "#BB1E1E", "#E54D43", "#FF8578", "#FFBFB6", "#FFE9E5"]
+      },
+      "fail-tint": {
+        "role": "semantic",
+        "displayName": "Fail Tint",
+        "canonical": "#FEF2F2",
+        "tonalRamp": ["#100C0C", "#2A2525", "#4B4343", "#6D6363", "#918686", "#B5ABAB", "#D6CFCF", "#F1EDED"]
+      },
+      "fail-rule": {
+        "role": "semantic",
+        "displayName": "Fail Rule",
+        "canonical": "#FECACA",
+        "tonalRamp": ["#170909", "#371F1F", "#5E393A", "#855859", "#AA7B7B", "#CCA2A2", "#E8C8C8", "#FCE9E9"]
+      },
+      "info-teal": {
+        "role": "semantic",
+        "displayName": "Info Teal",
+        "canonical": "#0F766E",
+        "tonalRamp": ["#00110F", "#002E2A", "#00514B", "#0E766E", "#419A91", "#76BDB5", "#ABDDD6", "#D9F6F1"]
+      },
+      "info-tint": {
+        "role": "semantic",
+        "displayName": "Info Tint",
+        "canonical": "#F0FDFA",
+        "tonalRamp": ["#0B0E0D", "#222827", "#3E4745", "#5E6966", "#808C89", "#A6B1AE", "#CBD3D1", "#EBF0EE"]
+      },
+      "info-rule": {
+        "role": "semantic",
+        "displayName": "Info Rule",
+        "canonical": "#99F6E4",
+        "tonalRamp": ["#00110E", "#002E27", "#005147", "#007768", "#3C9B8C", "#73BFB0", "#AADED3", "#D8F6EF"]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "Overview landing thesis headline (22px mobile to 28px at 640px+)."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Route page titles, case decision questions, approval modal title, and KPI scorecard figures."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Section headers, header brand wordmark, and panel titles."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Primary operations-desk UI size across tables, buttons, controls, and rationale prose."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Status pills, field labels, muted captions, and uppercase tracked table headers."
+      },
+      "mono": {
+        "displayName": "Tabular Mono",
+        "purpose": "Financial values, ISO as_of dates, pooled numerator/denominator ratios, identifiers, and INELIGIBLE stamps."
+      }
+    },
+    "shadows": [
+      {
+        "name": "slider-thumb",
+        "value": "0 1px 4px rgba(20, 22, 25, 0.25)",
+        "purpose": "Lifts the 18px circular playhead thumb off the temporal cutoff ruler track."
+      },
+      {
+        "name": "chart-tooltip",
+        "value": "0 4px 12px rgba(20, 22, 25, 0.08)",
+        "purpose": "Crisp separation for floating Recharts hover tooltips over white chart sheets."
+      },
+      {
+        "name": "modal-dialog",
+        "value": "0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.1)",
+        "purpose": "Elevates the Human-in-the-Loop ApprovalGateModal above its dimmed backdrop scrim."
+      }
+    ],
+    "motion": [
+      {
+        "name": "color-transition",
+        "value": "150ms cubic-bezier(0.4, 0, 0.2, 1)",
+        "purpose": "Standard background, border, and text hover transition on buttons, nav links, tabs, and table rows."
+      },
+      {
+        "name": "slider-thumb-ease",
+        "value": "150ms ease",
+        "purpose": "Smooth scale (1.1x) and cobalt hover darkening on the temporal cutoff range thumb."
+      },
+      {
+        "name": "track-fill",
+        "value": "75ms cubic-bezier(0.4, 0, 0.2, 1)",
+        "purpose": "Immediate width tracking along the cutoff ruler progress fill."
+      },
+      {
+        "name": "arrow-nudge",
+        "value": "150ms cubic-bezier(0.4, 0, 0.2, 1)",
+        "purpose": "Subtle 2px rightward translation on scenario Open cues during card hover."
+      }
+    ],
+    "breakpoints": [
+      { "name": "sm", "value": "640px" },
+      { "name": "md", "value": "768px" },
+      { "name": "lg", "value": "1024px" },
+      { "name": "xl", "value": "1280px" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Solid Studio Cobalt execution button for running the Spend Agent or LLM Judge Audit.",
+      "html": "<button type=\"button\" class=\"ds-btn-primary\"><svg viewBox=\"0 0 24 24\" width=\"14\" height=\"14\" fill=\"currentColor\" aria-hidden=\"true\"><polygon points=\"6 3 20 12 6 21 6 3\"/></svg><span>Run Spend Agent</span></button>",
+      "css": ".ds-btn-primary { display: inline-flex; align-items: center; gap: 8px; border-radius: 8px; border: none; background: var(--accent-primary, #1D4ED8); color: #FFFFFF; padding: 8px 16px; font-family: \"Geist\", system-ui, sans-serif; font-size: 12px; font-weight: 600; line-height: 1.33; cursor: pointer; transition: background-color 150ms cubic-bezier(0.4, 0, 0.2, 1); } .ds-btn-primary:hover { background: var(--accent-primary-hover, #1E40AF); } .ds-btn-primary:active { transform: translateY(0.5px); } .ds-btn-primary:focus-visible { outline: 2px solid var(--accent-primary, #1D4ED8); outline-offset: 2px; } .ds-btn-primary:disabled { opacity: 0.5; cursor: not-allowed; }"
+    },
+    {
+      "name": "Secondary Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Hairline-framed Sheet White button for refresh, modal dismiss, and compact inspection actions.",
+      "html": "<div class=\"ds-btn-row\"><button type=\"button\" class=\"ds-btn-secondary\"><svg viewBox=\"0 0 24 24\" width=\"14\" height=\"14\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8\"/><path d=\"M21 3v5h-5\"/><path d=\"M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16\"/><path d=\"M8 16H3v5\"/></svg><span>Refresh</span></button><button type=\"button\" class=\"ds-btn-compact\"><span>Inspect</span><svg viewBox=\"0 0 24 24\" width=\"12\" height=\"12\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M5 12h14\"/><path d=\"m12 5 7 7-7 7\"/></svg></button></div>",
+      "css": ".ds-btn-row { display: inline-flex; align-items: center; gap: 8px; } .ds-btn-secondary { display: inline-flex; align-items: center; gap: 6px; border-radius: 8px; border: 1px solid var(--border-strong, #CFCFC7); background: var(--bg-surface, #FFFFFF); color: var(--ink-primary, #141619); padding: 6px 12px; font-family: \"Geist\", system-ui, sans-serif; font-size: 12px; font-weight: 500; cursor: pointer; transition: background-color 150ms cubic-bezier(0.4, 0, 0.2, 1); } .ds-btn-secondary:hover { background: var(--bg-subtle, #F2F2EE); } .ds-btn-secondary:active { background: var(--bg-muted, #EBEBE5); } .ds-btn-secondary:focus-visible, .ds-btn-compact:focus-visible { outline: 2px solid var(--accent-primary, #1D4ED8); outline-offset: 2px; } .ds-btn-compact { display: inline-flex; align-items: center; gap: 4px; border-radius: 6px; border: 1px solid var(--border-strong, #CFCFC7); background: var(--bg-surface, #FFFFFF); color: var(--ink-primary, #141619); padding: 4px 10px; font-family: \"Geist\", system-ui, sans-serif; font-size: 12px; font-weight: 500; cursor: pointer; transition: background-color 150ms, border-color 150ms, color 150ms; } .ds-btn-compact:hover { border-color: var(--accent-primary, #1D4ED8); background: var(--accent-tint, #EFF4FF); color: var(--accent-primary, #1D4ED8); } .ds-btn-compact:active { background: var(--accent-border, #BFDBFE); }"
+    },
+    {
+      "name": "Header Navigation & API Pill",
+      "kind": "nav",
+      "refersTo": "nav-link",
+      "description": "Top-bar navigation links paired with the live backend health status pill.",
+      "html": "<div class=\"ds-header-bar\"><nav class=\"ds-nav\" aria-label=\"Primary navigation\"><a href=\"#cases\" class=\"ds-nav-link ds-nav-link-active\" aria-current=\"page\">Campaign Cases</a><a href=\"#evaluate\" class=\"ds-nav-link\">Evaluation &amp; Costs</a></nav><div class=\"ds-health-pill\" role=\"status\"><span class=\"ds-health-dot\" aria-hidden=\"true\"></span><span class=\"ds-health-label\">API Ready</span><span class=\"ds-health-model\">· gemini-2.5-flash</span></div></div>",
+      "css": ".ds-header-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 16px; border-bottom: 1px solid var(--border-hairline, #E5E5E0); background: rgba(255, 255, 255, 0.95); font-family: \"Geist\", system-ui, sans-serif; } .ds-nav { display: flex; align-items: center; gap: 4px; } .ds-nav-link { border-radius: 6px; padding: 6px 12px; font-size: 12px; font-weight: 500; color: var(--ink-secondary, #4E5561); text-decoration: none; transition: background-color 150ms, color 150ms; } .ds-nav-link:hover { background: var(--bg-subtle, #F2F2EE); color: var(--ink-primary, #141619); } .ds-nav-link:active { background: var(--bg-muted, #EBEBE5); } .ds-nav-link:focus-visible { outline: 2px solid var(--accent-primary, #1D4ED8); outline-offset: 2px; } .ds-nav-link-active, .ds-nav-link-active:hover { background: var(--accent-tint, #EFF4FF); color: var(--accent-primary, #1D4ED8); } .ds-health-pill { display: inline-flex; align-items: center; gap: 8px; border-radius: 9999px; border: 1px solid var(--border-hairline, #E5E5E0); background: var(--bg-surface, #FFFFFF); padding: 4px 12px; font-size: 12px; } .ds-health-dot { width: 8px; height: 8px; border-radius: 9999px; background: var(--state-pass-fg, #047857); } .ds-health-label { font-weight: 500; color: var(--ink-primary, #141619); } .ds-health-model { font-family: \"Geist Mono\", ui-monospace, monospace; font-size: 11px; color: var(--ink-muted, #68707D); }"
+    },
+    {
+      "name": "Guardrail Pills & INELIGIBLE Stamp",
+      "kind": "chip",
+      "refersTo": "pill-pass",
+      "description": "Icon-paired semantic status pills contrasted with the square-cornered monospace INELIGIBLE exclusion stamp.",
+      "html": "<div class=\"ds-chip-group\"><span class=\"ds-pill ds-pill-pass\"><svg viewBox=\"0 0 24 24\" width=\"12\" height=\"12\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"m9 12 2 2 4-4\"/></svg><span>Settled</span></span><span class=\"ds-pill ds-pill-warn\"><svg viewBox=\"0 0 24 24\" width=\"12\" height=\"12\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"12\" r=\"10\"/><polyline points=\"12 6 12 12 16 14\"/></svg><span>Pending</span></span><span class=\"ds-pill ds-pill-fail\"><svg viewBox=\"0 0 24 24\" width=\"12\" height=\"12\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3\"/><path d=\"M12 9v4\"/><path d=\"M12 17h.01\"/></svg><span>Fail (&lt;= 2.5%)</span></span><span class=\"ds-stamp-ineligible\">INELIGIBLE</span></div>",
+      "css": ".ds-chip-group { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-family: \"Geist\", system-ui, sans-serif; } .ds-pill { display: inline-flex; align-items: center; gap: 4px; border-radius: 9999px; border: 1px solid transparent; padding: 2px 10px; font-size: 11px; font-weight: 500; font-variant-numeric: tabular-nums; } .ds-pill-pass { border-color: var(--state-pass-border, #A7F3D0); background: var(--state-pass-bg, #ECFDF5); color: var(--state-pass-fg, #047857); } .ds-pill-warn { border-color: var(--state-warn-border, #FDE68A); background: var(--state-warn-bg, #FFFBEB); color: var(--state-warn-fg, #B45309); } .ds-pill-fail { border-color: var(--state-fail-border, #FECACA); background: var(--state-fail-bg, #FEF2F2); color: var(--state-fail-fg, #B91C1C); } .ds-stamp-ineligible { display: inline-block; border: 1px solid var(--state-fail-border, #FECACA); background: var(--state-fail-bg, #FEF2F2); color: var(--state-fail-fg, #B91C1C); border-radius: 0px; padding: 2px 6px; font-family: \"Geist Mono\", ui-monospace, monospace; font-size: 10px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; }"
+    },
+    {
+      "name": "Cutoff Date & Search Inputs",
+      "kind": "input",
+      "refersTo": "input-field",
+      "description": "High-contrast light inputs for case search and tabular ISO cutoff date selection.",
+      "html": "<div class=\"ds-input-pair\"><div class=\"ds-search-wrap\"><svg class=\"ds-search-icon\" viewBox=\"0 0 24 24\" width=\"14\" height=\"14\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><circle cx=\"11\" cy=\"11\" r=\"8\"/><path d=\"m21 21-4.3-4.3\"/></svg><input type=\"search\" class=\"ds-input-search\" value=\"\" placeholder=\"Search case ID or question…\" aria-label=\"Search cases\" /></div><input type=\"date\" class=\"ds-input-date\" value=\"2025-05-12\" aria-label=\"Cutoff date\" /></div>",
+      "css": ".ds-input-pair { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-family: \"Geist\", system-ui, sans-serif; } .ds-search-wrap { position: relative; width: 256px; } .ds-search-icon { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--ink-muted, #68707D); pointer-events: none; } .ds-input-search { width: 100%; border-radius: 8px; border: 1px solid var(--border-strong, #CFCFC7); background: var(--bg-surface, #FFFFFF); color: var(--ink-primary, #141619); padding: 6px 12px 6px 32px; font-size: 12px; caret-color: var(--accent-primary, #1D4ED8); transition: border-color 150ms; } .ds-input-date { border-radius: 6px; border: 1px solid var(--border-strong, #CFCFC7); background: var(--bg-surface, #FFFFFF); color: var(--ink-primary, #141619); padding: 4px 10px; font-family: \"Geist Mono\", ui-monospace, monospace; font-size: 12px; font-variant-numeric: tabular-nums; caret-color: var(--accent-primary, #1D4ED8); } .ds-input-search::placeholder { color: var(--ink-muted, #68707D); } .ds-input-search:hover, .ds-input-date:hover { border-color: var(--ink-muted, #68707D); } .ds-input-search:focus-visible, .ds-input-date:focus-visible { outline: 2px solid var(--accent-primary, #1D4ED8); outline-offset: 2px; } .ds-input-search:active, .ds-input-date:active { border-color: var(--accent-primary, #1D4ED8); }"
+    },
+    {
+      "name": "Proof-Sheet Scenario Card",
+      "kind": "card",
+      "refersTo": "sheet-card",
+      "description": "Flat 1px hairline-framed scenario card with tabular budget/cutoff footer and Open action cue.",
+      "html": "<a href=\"#case\" class=\"ds-sheet-card\"><div class=\"ds-card-top\"><div class=\"ds-card-meta\"><span class=\"ds-case-id\">demo_02</span><span class=\"ds-focus-tag\">Pending Window Time-Travel</span></div><p class=\"ds-card-question\">Reallocate $1,200 across Q2 social placements without breaching unsettled complaint limits.</p></div><div class=\"ds-card-footer\"><span class=\"ds-card-ledger\">$1,200 · 2025-05-12</span><span class=\"ds-card-open\"><span>Open</span><svg class=\"ds-open-arrow\" viewBox=\"0 0 24 24\" width=\"12\" height=\"12\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M5 12h14\"/><path d=\"m12 5 7 7-7 7\"/></svg></span></div></a>",
+      "css": ".ds-sheet-card { display: flex; flex-direction: column; justify-content: space-between; gap: 12px; max-width: 280px; border-radius: 12px; border: 1px solid var(--border-hairline, #E5E5E0); background: var(--bg-surface, #FFFFFF); padding: 16px; text-decoration: none; font-family: \"Geist\", system-ui, sans-serif; transition: background-color 150ms cubic-bezier(0.4, 0, 0.2, 1); } .ds-sheet-card:hover { background: rgba(242, 242, 238, 0.7); } .ds-sheet-card:active { background: var(--bg-subtle, #F2F2EE); } .ds-sheet-card:focus-visible { outline: 2px solid var(--accent-primary, #1D4ED8); outline-offset: 2px; } .ds-card-top { display: flex; flex-direction: column; gap: 8px; } .ds-card-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; } .ds-case-id { font-family: \"Geist Mono\", ui-monospace, monospace; font-size: 12px; font-weight: 600; color: var(--accent-primary, #1D4ED8); } .ds-focus-tag { border-radius: 4px; background: var(--bg-subtle, #F2F2EE); color: var(--ink-secondary, #4E5561); padding: 2px 8px; font-size: 11px; font-weight: 500; } .ds-card-question { margin: 0; font-size: 12px; line-height: 1.625; color: var(--ink-primary, #141619); } .ds-card-footer { display: flex; align-items: center; justify-content: space-between; border-top: 1px solid var(--border-hairline, #E5E5E0); padding-top: 10px; font-size: 11px; } .ds-card-ledger { font-family: \"Geist Mono\", ui-monospace, monospace; font-variant-numeric: tabular-nums; color: var(--ink-muted, #68707D); } .ds-card-open { display: inline-flex; align-items: center; gap: 4px; font-weight: 500; color: var(--accent-primary, #1D4ED8); } .ds-open-arrow { transition: transform 150ms cubic-bezier(0.4, 0, 0.2, 1); } .ds-sheet-card:hover .ds-open-arrow { transform: translateX(2px); }"
+    },
+    {
+      "name": "Temporal Cutoff Ruler",
+      "kind": "custom",
+      "refersTo": "cutoff-slider-thumb",
+      "description": "Signature as_of time-travel track with Studio Cobalt progress fill, circular playhead, and milestone jump chips.",
+      "html": "<div class=\"ds-ruler-box\"><div class=\"ds-ruler-track\"><div class=\"ds-ruler-fill\"></div><span class=\"ds-ruler-thumb\" tabindex=\"0\" role=\"slider\" aria-label=\"as_of date slider\" aria-valuemin=\"0\" aria-valuemax=\"10\" aria-valuenow=\"6\"></span></div><div class=\"ds-ruler-labels\"><span>2025-05-01 (Included)</span><span class=\"ds-ruler-active\">Active Cutoff: 2025-05-12</span><span>2025-05-20 (Excluded)</span></div><div class=\"ds-milestone-row\"><button type=\"button\" class=\"ds-milestone-chip ds-milestone-chip-active\"><span class=\"ds-dot ds-dot-white\"></span><span>2025-05-12 · Default Cutoff</span></button><button type=\"button\" class=\"ds-milestone-chip\"><span class=\"ds-dot ds-dot-amber\"></span><span>2025-05-16 · Safety Window Closes</span></button></div></div>",
+      "css": ".ds-ruler-box { border-radius: 12px; border: 1px solid var(--border-hairline, #E5E5E0); background: var(--bg-surface, #FFFFFF); padding: 16px 20px; font-family: \"Geist\", system-ui, sans-serif; } .ds-ruler-track { position: relative; height: 6px; border-radius: 9999px; background: var(--bg-muted, #EBEBE5); margin: 10px 0 8px; } .ds-ruler-fill { width: 60%; height: 100%; border-radius: 9999px; background: var(--accent-primary, #1D4ED8); transition: width 75ms cubic-bezier(0.4, 0, 0.2, 1); } .ds-ruler-thumb { position: absolute; left: 60%; top: 50%; transform: translate(-50%, -50%); width: 18px; height: 18px; border-radius: 9999px; background: var(--accent-primary, #1D4ED8); border: 2.5px solid #FFFFFF; box-shadow: 0 1px 4px rgba(20, 22, 25, 0.25); cursor: pointer; transition: transform 150ms ease, background-color 150ms ease; } .ds-ruler-thumb:hover { transform: translate(-50%, -50%) scale(1.1); background: var(--accent-primary-hover, #1E40AF); } .ds-ruler-thumb:active { transform: translate(-50%, -50%) scale(1.05); } .ds-ruler-thumb:focus-visible { outline: 2px solid var(--accent-primary, #1D4ED8); outline-offset: 2px; } .ds-ruler-labels { display: flex; justify-content: space-between; font-family: \"Geist Mono\", ui-monospace, monospace; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--ink-muted, #68707D); } .ds-ruler-active { font-weight: 600; color: var(--accent-primary, #1D4ED8); } .ds-milestone-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; } .ds-milestone-chip { display: inline-flex; align-items: center; gap: 6px; border-radius: 6px; border: 1px solid var(--border-hairline, #E5E5E0); background: rgba(242, 242, 238, 0.7); color: var(--ink-secondary, #4E5561); padding: 2px 8px; font-family: \"Geist Mono\", ui-monospace, monospace; font-size: 11px; font-weight: 500; cursor: pointer; transition: background-color 150ms, border-color 150ms, color 150ms; } .ds-milestone-chip:hover { border-color: var(--border-strong, #CFCFC7); background: var(--bg-subtle, #F2F2EE); color: var(--ink-primary, #141619); } .ds-milestone-chip:active { background: var(--bg-muted, #EBEBE5); } .ds-milestone-chip:focus-visible { outline: 2px solid var(--accent-primary, #1D4ED8); outline-offset: 2px; } .ds-milestone-chip-active, .ds-milestone-chip-active:hover { border-color: var(--accent-primary, #1D4ED8); background: var(--accent-primary, #1D4ED8); color: #FFFFFF; } .ds-dot { width: 6px; height: 6px; border-radius: 9999px; } .ds-dot-white { background: #FFFFFF; } .ds-dot-amber { background: var(--state-warn-fg, #B45309); }"
+    },
+    {
+      "name": "Workbench Tab Bar",
+      "kind": "nav",
+      "refersTo": "nav-link-active",
+      "description": "Bottom-ruled workspace tab strip with Studio Cobalt active indicator, count pill, and flipped status badge.",
+      "html": "<div class=\"ds-tablist\" role=\"tablist\"><button type=\"button\" role=\"tab\" aria-selected=\"true\" class=\"ds-tab ds-tab-active\"><span>Guardrails &amp; Placements</span><span class=\"ds-tab-count\">4</span><span class=\"ds-tab-flip\">2 flipped</span></button><button type=\"button\" role=\"tab\" aria-selected=\"false\" class=\"ds-tab\"><span>Allocation Plan &amp; Budget</span><span class=\"ds-tab-ready\">Ready</span></button></div>",
+      "css": ".ds-tablist { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--border-hairline, #E5E5E0); font-family: \"Geist\", system-ui, sans-serif; } .ds-tab { display: inline-flex; align-items: center; gap: 8px; border: none; border-bottom: 2px solid transparent; background: transparent; padding: 10px 16px; font-size: 12px; font-weight: 500; color: var(--ink-secondary, #4E5561); cursor: pointer; transition: color 150ms, border-color 150ms; } .ds-tab:hover { color: var(--ink-primary, #141619); } .ds-tab:active { opacity: 0.85; } .ds-tab:focus-visible { outline: 2px solid var(--accent-primary, #1D4ED8); outline-offset: 2px; } .ds-tab-active, .ds-tab-active:hover { border-bottom-color: var(--accent-primary, #1D4ED8); color: var(--accent-primary, #1D4ED8); } .ds-tab-count { border-radius: 9999px; background: var(--bg-subtle, #F2F2EE); color: var(--ink-secondary, #4E5561); padding: 2px 8px; font-family: \"Geist Mono\", ui-monospace, monospace; font-size: 10px; font-variant-numeric: tabular-nums; } .ds-tab-flip { border-radius: 9999px; background: var(--accent-tint, #EFF4FF); color: var(--accent-primary, #1D4ED8); padding: 2px 8px; font-size: 10px; font-weight: 600; } .ds-tab-ready { border-radius: 9999px; background: var(--state-pass-bg, #ECFDF5); color: var(--state-pass-fg, #047857); padding: 2px 8px; font-size: 10px; font-weight: 500; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Swiss Proof Sheet",
+    "overview": "Spend Strategy Agent presents campaign budgets, cutoff dates (`as_of`), and deterministic guardrail audits like an editorial studio proof sheet resting on bright uncoated paper. Instead of dark-slate dashboards or decorative SaaS card stacks, the interface builds structural rhythm from warm paper grounds, crisp white work sheets, and continuous hairline rules that frame numbers and citations with clerical precision.\n\nEvery visual decision serves scanability under dense marketing telemetry. Carbon ink prose and tabular monospace figures anchor dollar pools, pooled metric counts, and source citations, while a restrained single accent (`Studio Cobalt`) directs attention strictly to active navigation, primary agent execution, and the interactive temporal cutoff playhead. Semantic emerald, ochre, crimson, and teal appear solely to communicate deterministic verification, pending observation windows, or rule failures—always reinforced with an icon and concise text label.\n\nConfirmed visual rejections include dark-mode themes or theme toggles, floating shadow-stacked bento cards, decorative progress bars on KPI scorecards, promotional hero chrome, and tinted color overlays over ad creative previews.",
+    "keyCharacteristics": [
+      "Light-only studio paper palette anchored by `1px` hairline structural rules (`#E5E5E0`) instead of heavy elevation shadows.",
+      "Self-hosted variable `Geist` sans-serif paired with tabular `Geist Mono` (`tabular-nums`) for aligned dollar amounts, ISO dates, pooled counts, and `source_id` citations.",
+      "Single `Studio Cobalt` primary action accent reserved for navigation focus, execution triggers, clickable case identifiers, and temporal slider scrubbing.",
+      "Deterministic semantic pill triplets (`Pass`, `Warn`, `Fail`, `Info`) combining soft tinted backgrounds, `1px` rules, vector icons, and plain-English status text.",
+      "Sharp square-cornered (`0px`) stamped `INELIGIBLE` tags and untinted creative media stages that preserve visual audit fidelity."
+    ],
+    "rules": [
+      {
+        "name": "The Cobalt Singularity Rule",
+        "body": "Reserve `Studio Cobalt` (`#1D4ED8`) and `Cobalt Wash` (`#EFF4FF`) for primary actions, active tabs/navigation states, clickable identifiers, and active playhead indicators; never repurpose cobalt as a decorative fill or secondary guardrail status.",
+        "section": "colors"
+      },
+      {
+        "name": "The Semantic Triplet Rule",
+        "body": "Pair every semantic foreground (`Pass`, `Warn`, `Fail`, `Info`) with its matched soft tint fill and `1px` rule border, plus an accompanying vector icon and plain-English label so guardrail status never depends on color alone.",
+        "section": "colors"
+      },
+      {
+        "name": "The Untinted Media Frame Rule",
+        "body": "Present creative images and videos inside neutral `Stone Surface` (`#F2F2EE`) or plain video frames with zero colored washes, badges, or gradient scrims overlaid across the asset.",
+        "section": "colors"
+      },
+      {
+        "name": "The Tabular Ledger Rule",
+        "body": "Set every currency amount, percentage, token count, and ISO `as_of` date in `Geist Mono` with `tabular-nums` so columns align strictly vertically and live cutoff scrubbing triggers zero horizontal width shift.",
+        "section": "typography"
+      },
+      {
+        "name": "The Hairline Partition Rule",
+        "body": "Separate adjacent KPI cells, chart splits, and rationale/citation columns with flush `1px` `Hairline Rule` dividers (`#E5E5E0`) inside a unified `12px`-radius container instead of nesting shadowed cards inside cards.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do build on the light-only paper-and-ink hierarchy (`#F8F8F6` canvas, `#FFFFFF` sheets, `#F2F2EE` stone surfaces, `#141619` primary ink) separated by `1px` `Hairline Rule` (`#E5E5E0`) borders.",
+      "Do set all currency amounts, ISO `as_of` dates, pooled ratios, token counts, and `source_id` citations in `Geist Mono` with `tabular-nums`.",
+      "Do pair every semantic state (`Pass`, `Warn`, `Fail`, `Info`) with its matched tint/border triplet, a crisp inline vector icon, and concise human-readable text.",
+      "Do collapse multi-column data tables below `768px` into stacked hairline-divided proof-sheet rows so mobile viewports stay scannable.",
+      "Do keep creative image and video stages untinted and free of text or gradient scrims overlaid across the creative preview.",
+      "Do preserve the sharp `0px`-radius monospace `INELIGIBLE` stamp and `source_id` reference tags to visually distinguish audit exclusions and citations from `9999px` rounded status pills."
+    ],
+    "donts": [
+      "Don't introduce dark mode surfaces, dark-slate cards, or a theme switcher into this light-only operations desk.",
+      "Don't stack shadowed cards inside shadowed cards; reserve shadows exclusively for the cutoff slider thumb, floating Recharts tooltips, and the HITL approval dialog.",
+      "Don't use `Studio Cobalt` (`#1D4ED8`) for neutral backgrounds or decorative bars; keep it reserved for active navigation, primary CTAs, links, and active playhead indicators.",
+      "Don't replace deterministic `Pending` / `Unsettled` guardrail notices with decorative progress bars or color-only dots.",
+      "Don't hide `INELIGIBLE` exclusions, pooled `numerator/denominator` evidence counts, or `source_id` references behind hover-only interactions."
+    ]
+  }
+}
