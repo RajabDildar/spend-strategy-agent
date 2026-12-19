@@ -1,6 +1,6 @@
 "use client";
 
-import { Activity, AlertTriangle, CheckCircle2, Loader2, RefreshCw } from "lucide-react";
+import { AlertTriangle, Loader2, RefreshCw } from "lucide-react";
 import { useBackendHealth } from "@/hooks/useBackendHealth";
 import { getApiBaseUrl } from "@/lib/api";
 
@@ -14,14 +14,14 @@ export function BackendStatusBanner() {
         role="status"
         aria-live="polite"
         title={`Connecting to ${apiUrl}`}
-        className="inline-flex items-center gap-2 rounded-full border border-amber-300/70 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-900 shadow-xs dark:border-amber-500/40 dark:bg-amber-950/60 dark:text-amber-200"
+        className="inline-flex items-center gap-2 rounded-full border border-[var(--state-warn-border)] bg-[var(--state-warn-bg)] px-3 py-1 text-xs font-medium text-[var(--state-warn-fg)]"
       >
         <span className="relative flex h-2 w-2">
           <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-amber-500 opacity-75" />
-          <span className="relative inline-flex h-2 w-2 rounded-full bg-amber-500" />
+          <span className="relative inline-flex h-2 w-2 rounded-full bg-amber-600" />
         </span>
-        <span>Waking up backend service (free tier cold start, ~30–45s)…</span>
-        <span className="tabular-nums opacity-75">{elapsedSeconds}s</span>
+        <span>Waking backend service (~30–45s)…</span>
+        <span className="font-mono tabular-nums opacity-80">{elapsedSeconds}s</span>
       </div>
     );
   }
@@ -29,19 +29,25 @@ export function BackendStatusBanner() {
   if (status === "healthy" && health) {
     const primaryModel = health.models.agent_models[0] ?? health.models.agent_provider;
     return (
-      <div
-        role="status"
-        title={`Connected to ${apiUrl} (${health.models.agent_provider}: ${primaryModel})`}
-        className="inline-flex flex-wrap items-center gap-2 rounded-full border border-emerald-300/70 bg-emerald-50 px-3 py-1.5 text-xs font-medium text-emerald-900 dark:border-emerald-500/40 dark:bg-emerald-950/50 dark:text-emerald-200"
-      >
-        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-        <span>Backend Healthy</span>
-        <span className="text-emerald-700/80 dark:text-emerald-300/80">
-          v{health.version} · {primaryModel}
-        </span>
+      <div className="flex items-center gap-2">
+        <div
+          role="status"
+          title={`Connected to ${apiUrl} (${health.models.agent_provider}: ${primaryModel})`}
+          className="inline-flex items-center gap-2 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-1 text-xs text-[var(--ink-secondary)]"
+        >
+          <span
+            aria-hidden="true"
+            className="h-2 w-2 rounded-full bg-[var(--state-pass-fg)]"
+          />
+          <span className="font-medium text-[var(--ink-primary)]">API Ready</span>
+          <span className="hidden font-mono text-[11px] text-[var(--ink-muted)] sm:inline">
+            · {primaryModel}
+          </span>
+        </div>
+
         {!health.dataset.available && (
-          <span className="rounded-full bg-amber-200/80 px-2 py-0.5 text-[11px] font-semibold text-amber-900 dark:bg-amber-900/70 dark:text-amber-200">
-            Dataset missing
+          <span className="rounded-full border border-[var(--state-warn-border)] bg-[var(--state-warn-bg)] px-2.5 py-1 text-[11px] font-medium text-[var(--state-warn-fg)]">
+            Dataset not seeded
           </span>
         )}
       </div>
@@ -53,14 +59,14 @@ export function BackendStatusBanner() {
       <div
         role="status"
         title={error ?? `Unable to reach ${apiUrl}`}
-        className="inline-flex items-center gap-2 rounded-full border border-rose-300/80 bg-rose-50 px-3 py-1.5 text-xs font-medium text-rose-900 dark:border-rose-500/40 dark:bg-rose-950/60 dark:text-rose-200"
+        className="inline-flex items-center gap-2 rounded-full border border-[var(--state-fail-border)] bg-[var(--state-fail-bg)] px-3 py-1 text-xs font-medium text-[var(--state-fail-fg)]"
       >
-        <AlertTriangle className="h-3.5 w-3.5 text-rose-600 dark:text-rose-400" />
-        <span>Backend unreachable</span>
+        <AlertTriangle className="h-3.5 w-3.5" />
+        <span>API Offline</span>
         <button
           type="button"
           onClick={refresh}
-          className="inline-flex items-center gap-1 rounded-full bg-rose-600 px-2 py-0.5 text-[11px] font-semibold text-white transition hover:bg-rose-700"
+          className="inline-flex items-center gap-1 rounded-full bg-[var(--state-fail-fg)] px-2 py-0.5 text-[11px] font-medium text-white transition-opacity hover:opacity-90"
         >
           <RefreshCw className="h-3 w-3" />
           Retry
@@ -73,11 +79,10 @@ export function BackendStatusBanner() {
     <div
       role="status"
       title={`Pinging ${apiUrl}/api/v1/health`}
-      className="inline-flex items-center gap-2 rounded-full border border-slate-200 bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-700 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-300"
+      className="inline-flex items-center gap-2 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-3 py-1 text-xs text-[var(--ink-muted)]"
     >
-      <Loader2 className="h-3.5 w-3.5 animate-spin text-slate-500 dark:text-slate-400" />
-      <Activity className="hidden h-3 w-3 sm:inline" />
-      <span>Checking backend…</span>
+      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+      <span>Connecting…</span>
     </div>
   );
 }

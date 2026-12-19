@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
+  Check,
   CheckCircle2,
   Loader2,
   RotateCcw,
@@ -18,13 +19,7 @@ import type {
   PlacementMetricModel,
   SSEApprovalRequiredPayload,
 } from "@/lib/api";
-
-function formatUsd(val: number): string {
-  return `$${val.toLocaleString("en-US", {
-    minimumFractionDigits: Number.isInteger(val) ? 0 : 2,
-    maximumFractionDigits: 2,
-  })}`;
-}
+import { formatUsd } from "@/lib/formatters";
 
 const QUICK_FEEDBACK_CHIPS = [
   "Cap single-ad spend at $80 to limit rollout risk.",
@@ -99,7 +94,9 @@ export function ApprovalGateModal({
   const handleRejectClick = () => {
     const trimmed = feedback.trim();
     if (!trimmed) {
-      setFeedbackWarning("Please provide revision feedback so the agent knows how to adjust the plan.");
+      setFeedbackWarning(
+        "Please add revision guidance so the agent knows how to adjust the spend plan.",
+      );
       return;
     }
     setFeedbackWarning(null);
@@ -113,7 +110,7 @@ export function ApprovalGateModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/35 p-4 backdrop-blur-[2px]"
       role="presentation"
       onClick={() => {
         if (!isResuming) onClose();
@@ -124,32 +121,31 @@ export function ApprovalGateModal({
         aria-modal="true"
         aria-labelledby="hitl-modal-title"
         onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900"
+        className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-xl"
       >
         {/* Header */}
-        <div className="flex items-start justify-between gap-4 border-b border-slate-200 bg-amber-50/70 px-6 py-4 dark:border-slate-800 dark:bg-amber-950/30">
+        <div className="flex items-start justify-between gap-4 border-b border-[var(--border-hairline)] bg-[var(--state-warn-bg)]/70 px-6 py-4">
           <div className="flex items-start gap-3">
-            <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-500/15 text-amber-600 dark:bg-amber-500/20 dark:text-amber-400">
+            <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[var(--state-warn-border)] bg-white text-[var(--state-warn-fg)]">
               <ShieldAlert className="h-5 w-5" />
             </span>
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <h2
                   id="hitl-modal-title"
-                  className="text-base font-semibold text-slate-900 dark:text-white"
+                  className="text-base font-semibold text-[var(--ink-primary)]"
                 >
                   Human Approval Required
                 </h2>
-                <span className="rounded-md bg-slate-900 px-2 py-0.5 font-mono text-[11px] font-semibold text-white dark:bg-slate-800">
+                <span className="rounded bg-[var(--ink-primary)] px-2 py-0.5 font-mono text-[11px] font-semibold text-white">
                   {approval.case_id}
                 </span>
-                <span className="rounded-md border border-slate-300 bg-white px-2 py-0.5 font-mono text-[11px] text-slate-600 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300">
+                <span className="rounded border border-[var(--border-hairline)] bg-white px-2 py-0.5 font-mono text-[11px] text-[var(--ink-secondary)]">
                   {approval.thread_id}
                 </span>
               </div>
-              <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
-                LangGraph paused at <code className="font-mono">approval_gate_node</code> before
-                saving the trace (<code className="font-mono">as_of={approval.as_of}</code>).
+              <p className="mt-1 text-xs text-[var(--ink-secondary)]">
+                Execution paused prior to saving (<code className="font-mono">as_of={approval.as_of}</code>). Review the proposed spend and approve or send revision notes.
               </p>
             </div>
           </div>
@@ -159,7 +155,7 @@ export function ApprovalGateModal({
             onClick={onClose}
             disabled={isResuming}
             aria-label="Minimize approval modal"
-            className="rounded-lg p-1.5 text-slate-500 transition hover:bg-slate-200/70 hover:text-slate-800 disabled:opacity-40 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+            className="rounded-md p-1.5 text-[var(--ink-muted)] transition-colors hover:bg-white hover:text-[var(--ink-primary)] disabled:opacity-40"
           >
             <X className="h-4 w-4" />
           </button>
@@ -167,12 +163,11 @@ export function ApprovalGateModal({
 
         {/* Scrollable Body */}
         <div className="flex-1 space-y-5 overflow-y-auto px-6 py-5 text-xs">
-          {/* Trigger Reasons */}
           {approval.trigger_reasons.length > 0 && (
-            <div className="rounded-xl border border-amber-300/80 bg-amber-50 p-3.5 text-amber-950 dark:border-amber-500/40 dark:bg-amber-950/50 dark:text-amber-200">
+            <div className="rounded-lg border border-[var(--state-warn-border)] bg-[var(--state-warn-bg)] p-3.5 text-[var(--state-warn-fg)]">
               <p className="flex items-center gap-1.5 font-semibold">
-                <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400" />
-                Gate Triggered
+                <AlertTriangle className="h-4 w-4" />
+                Approval Triggered
               </p>
               <ul className="mt-1.5 list-disc space-y-0.5 pl-5">
                 {approval.trigger_reasons.map((reason, idx) => (
@@ -182,20 +177,19 @@ export function ApprovalGateModal({
             </div>
           )}
 
-          {/* Render Ephemeral Disk Session Expired Recovery Banner */}
           {resumeError && (
             <div
               role="alert"
-              className="rounded-xl border border-rose-300 bg-rose-50 p-4 text-rose-900 dark:border-rose-500/40 dark:bg-rose-950/50 dark:text-rose-200"
+              className="rounded-lg border border-[var(--state-fail-border)] bg-[var(--state-fail-bg)] p-4 text-[var(--state-fail-fg)]"
             >
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div className="flex items-start gap-2.5">
-                  <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" />
+                  <XCircle className="mt-0.5 h-4 w-4 shrink-0" />
                   <div>
                     <p className="font-semibold">
                       {resumeError.isSessionExpired
-                        ? "Session Expired (404 / SESSION_EXPIRED)"
-                        : "Unable to Resume Approval Session"}
+                        ? "Approval Session Expired"
+                        : "Unable to Resume Session"}
                     </p>
                     <p className="mt-0.5 opacity-90">{resumeError.message}</p>
                   </div>
@@ -205,7 +199,7 @@ export function ApprovalGateModal({
                     type="button"
                     onClick={onRerunCase}
                     disabled={isResuming}
-                    className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-rose-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-rose-700 disabled:opacity-50"
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-[var(--state-fail-fg)] px-3.5 py-2 text-xs font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-50"
                   >
                     <RotateCcw className="h-3.5 w-3.5" />
                     Re-run Case
@@ -215,41 +209,33 @@ export function ApprovalGateModal({
             </div>
           )}
 
-          {/* KPI Strip */}
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-950">
-              <span className="block text-[10px] uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                Proposed Spend
-              </span>
-              <span className="mt-1 block font-mono text-sm font-semibold text-slate-900 dark:text-white">
+          {/* Summary Strip */}
+          <div className="grid grid-cols-2 divide-y divide-[var(--border-hairline)] overflow-hidden rounded-lg border border-[var(--border-hairline)] sm:grid-cols-4 sm:divide-x sm:divide-y-0">
+            <div className="p-3">
+              <span className="block text-[11px] text-[var(--ink-muted)]">Proposed Spend</span>
+              <span className="mt-1 block font-mono text-sm font-semibold tabular-nums text-[var(--ink-primary)]">
                 {formatUsd(approval.total_allocated_usd)}
               </span>
             </div>
-            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-950">
-              <span className="block text-[10px] uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                Unallocated Reserve
-              </span>
-              <span className="mt-1 block font-mono text-sm font-semibold text-slate-900 dark:text-white">
+            <div className="p-3">
+              <span className="block text-[11px] text-[var(--ink-muted)]">Reserve Held</span>
+              <span className="mt-1 block font-mono text-sm font-semibold tabular-nums text-[var(--ink-primary)]">
                 {formatUsd(approval.plan.unallocated_budget_usd)}
               </span>
             </div>
-            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-950">
-              <span className="block text-[10px] uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                Approval Threshold
-              </span>
-              <span className="mt-1 block font-mono text-sm font-semibold text-amber-600 dark:text-amber-400">
+            <div className="p-3">
+              <span className="block text-[11px] text-[var(--ink-muted)]">Gate Threshold</span>
+              <span className="mt-1 block font-mono text-sm font-semibold tabular-nums text-[var(--state-warn-fg)]">
                 {thresholdLabel}
               </span>
             </div>
-            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-950">
-              <span className="block text-[10px] uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                Verifier Audit
-              </span>
+            <div className="p-3">
+              <span className="block text-[11px] text-[var(--ink-muted)]">Verifier Audit</span>
               <span
                 className={`mt-1 inline-flex items-center gap-1 font-mono text-sm font-semibold ${
                   verifier?.passed
-                    ? "text-emerald-600 dark:text-emerald-400"
-                    : "text-rose-600 dark:text-rose-400"
+                    ? "text-[var(--state-pass-fg)]"
+                    : "text-[var(--state-fail-fg)]"
                 }`}
               >
                 {verifier?.passed ? (
@@ -262,28 +248,28 @@ export function ApprovalGateModal({
             </div>
           </div>
 
-          {/* Proposed Allocations & Guardrails */}
+          {/* Proposed Allocations */}
           <div>
-            <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            <h3 className="mb-2 text-xs font-semibold text-[var(--ink-primary)]">
               Proposed Rollout Allocations ({allocations.length})
             </h3>
             {allocations.length === 0 ? (
-              <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-slate-600 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300">
+              <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/50 px-4 py-3 text-[var(--ink-secondary)]">
                 No rollout spend allocated; full {formatUsd(approval.plan.unallocated_budget_usd)}{" "}
                 held in reserve.
               </div>
             ) : (
-              <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
-                <table className="min-w-full divide-y divide-slate-200 text-left dark:divide-slate-800">
-                  <thead className="bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:bg-slate-950 dark:text-slate-400">
+              <div className="overflow-x-auto rounded-lg border border-[var(--border-hairline)]">
+                <table className="min-w-full divide-y divide-[var(--border-hairline)] text-left">
+                  <thead className="bg-[var(--bg-subtle)]/60 text-[11px] font-medium text-[var(--ink-muted)]">
                     <tr>
                       <th className="px-3 py-2">Ad / Scope</th>
                       <th className="px-3 py-2">Proposed Spend</th>
                       <th className="px-3 py-2">Effective Cap</th>
-                      <th className="px-3 py-2">Secondary Guardrail</th>
+                      <th className="px-3 py-2">Safety Guardrail</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                  <tbody className="divide-y divide-[var(--border-hairline)]">
                     {allocations.map((item, idx) => {
                       const pm = metricsByPlacement.get(
                         `${item.ad_variant_id}::${item.scope.scope_id}`,
@@ -291,17 +277,17 @@ export function ApprovalGateModal({
                       return (
                         <tr key={`${item.ad_variant_id}-${item.scope.scope_id}-${idx}`}>
                           <td className="px-3 py-2.5">
-                            <span className="font-mono font-semibold text-indigo-600 dark:text-indigo-400">
+                            <span className="font-mono font-semibold text-[var(--accent-primary)]">
                               {item.ad_variant_id}
                             </span>
-                            <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                            <div className="text-[11px] text-[var(--ink-muted)]">
                               {item.scope.scope_id}
                             </div>
                           </td>
-                          <td className="px-3 py-2.5 font-mono font-semibold text-slate-900 dark:text-white">
+                          <td className="px-3 py-2.5 font-mono font-semibold tabular-nums text-[var(--ink-primary)]">
                             {formatUsd(item.allocation_usd)}
                           </td>
-                          <td className="px-3 py-2.5 font-mono text-slate-600 dark:text-slate-300">
+                          <td className="px-3 py-2.5 font-mono tabular-nums text-[var(--ink-secondary)]">
                             {pm ? formatUsd(pm.effective_max_spend_usd) : "—"}
                           </td>
                           <td className="px-3 py-2.5">
@@ -319,7 +305,7 @@ export function ApprovalGateModal({
                                 />
                               </div>
                             ) : (
-                              <span className="text-slate-500">No historical row</span>
+                              <span className="text-[var(--ink-muted)]">No historical row</span>
                             )}
                           </td>
                         </tr>
@@ -331,25 +317,25 @@ export function ApprovalGateModal({
             )}
           </div>
 
-          {/* Verifier Checks */}
           {verifier && (
             <div className="space-y-2">
               <div className="flex flex-wrap gap-1.5">
                 {Object.entries(verifier.checks ?? {}).map(([chk, ok]) => (
                   <span
                     key={chk}
-                    className={`rounded-md px-2 py-0.5 font-mono text-[10px] font-medium ${
+                    className={`inline-flex items-center gap-1 rounded px-2 py-0.5 font-mono text-[10px] font-medium ${
                       ok
-                        ? "bg-emerald-100 text-emerald-900 dark:bg-emerald-900/50 dark:text-emerald-200"
-                        : "bg-rose-100 text-rose-900 dark:bg-rose-900/50 dark:text-rose-200"
+                        ? "bg-[var(--state-pass-bg)] text-[var(--state-pass-fg)]"
+                        : "bg-[var(--state-fail-bg)] text-[var(--state-fail-fg)]"
                     }`}
                   >
-                    {ok ? "✓" : "✕"} {chk}
+                    {ok ? <Check className="h-2.5 w-2.5" /> : <X className="h-2.5 w-2.5" />}
+                    {chk}
                   </span>
                 ))}
               </div>
               {verifier.warnings && verifier.warnings.length > 0 && (
-                <ul className="list-disc space-y-0.5 pl-5 text-[11px] text-amber-800 dark:text-amber-300">
+                <ul className="list-disc space-y-0.5 pl-5 text-[11px] text-[var(--state-warn-fg)]">
                   {verifier.warnings.map((w, i) => (
                     <li key={i}>{w}</li>
                   ))}
@@ -359,11 +345,11 @@ export function ApprovalGateModal({
           )}
 
           {/* Rationale */}
-          <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 dark:border-slate-800 dark:bg-slate-950">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+          <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/50 p-3.5">
+            <p className="text-[11px] font-semibold text-[var(--ink-primary)]">
               Agent Rationale
             </p>
-            <p className="mt-1 leading-relaxed text-slate-700 dark:text-slate-200">
+            <p className="mt-1 leading-relaxed text-[var(--ink-secondary)]">
               {approval.plan.rationale}
             </p>
           </div>
@@ -372,7 +358,7 @@ export function ApprovalGateModal({
           <div className="space-y-2">
             <label
               htmlFor="hitl-feedback-input"
-              className="block text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400"
+              className="block text-[11px] font-semibold text-[var(--ink-primary)]"
             >
               Reviewer Feedback (optional on Approve, required on Reject)
             </label>
@@ -386,7 +372,7 @@ export function ApprovalGateModal({
                 if (feedbackWarning) setFeedbackWarning(null);
               }}
               placeholder="e.g., Cap single-ad spend at $80 or shift remaining budget to reserve..."
-              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none disabled:opacity-50 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+              className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-2 text-xs text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] disabled:opacity-50"
             />
             <div className="flex flex-wrap gap-1.5">
               {QUICK_FEEDBACK_CHIPS.map((chip) => (
@@ -398,14 +384,14 @@ export function ApprovalGateModal({
                     setFeedback(chip);
                     setFeedbackWarning(null);
                   }}
-                  className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] text-slate-600 transition hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-300 dark:hover:border-indigo-500/50 dark:hover:bg-indigo-950/60 dark:hover:text-indigo-300"
+                  className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-2.5 py-1 text-[11px] text-[var(--ink-secondary)] transition-colors hover:border-[var(--accent-primary)] hover:bg-[var(--accent-tint)] hover:text-[var(--accent-primary)] disabled:opacity-50"
                 >
                   {chip}
                 </button>
               ))}
             </div>
             {feedbackWarning && (
-              <p className="text-[11px] font-medium text-rose-600 dark:text-rose-400">
+              <p className="text-[11px] font-medium text-[var(--state-fail-fg)]">
                 {feedbackWarning}
               </p>
             )}
@@ -413,14 +399,14 @@ export function ApprovalGateModal({
         </div>
 
         {/* Footer Actions */}
-        <div className="flex flex-col-reverse gap-2.5 border-t border-slate-200 bg-slate-50/80 px-6 py-4 sm:flex-row sm:items-center sm:justify-between dark:border-slate-800 dark:bg-slate-950/70">
+        <div className="flex flex-col-reverse gap-2.5 border-t border-[var(--border-hairline)] bg-[var(--bg-subtle)]/50 px-6 py-4 sm:flex-row sm:items-center sm:justify-between">
           <button
             type="button"
             onClick={onClose}
             disabled={isResuming}
-            className="rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 transition hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
+            className="rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3.5 py-2 text-xs font-medium text-[var(--ink-primary)] transition-colors hover:bg-[var(--bg-subtle)] disabled:opacity-50"
           >
-            Inspect Workbench Behind
+            Inspect Case Behind
           </button>
 
           <div className="flex flex-wrap items-center justify-end gap-2.5">
@@ -428,7 +414,7 @@ export function ApprovalGateModal({
               type="button"
               onClick={handleRejectClick}
               disabled={isResuming}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400 bg-amber-50 px-4 py-2 text-xs font-semibold text-amber-900 transition hover:bg-amber-100 disabled:opacity-50 dark:border-amber-500/50 dark:bg-amber-950/60 dark:text-amber-200 dark:hover:bg-amber-900/60"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--state-warn-border)] bg-[var(--state-warn-bg)] px-4 py-2 text-xs font-semibold text-[var(--state-warn-fg)] transition-opacity hover:opacity-90 disabled:opacity-50"
             >
               {isResuming ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -442,7 +428,7 @@ export function ApprovalGateModal({
               type="button"
               onClick={handleApproveClick}
               disabled={isResuming}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-emerald-700 disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--state-pass-fg)] px-4 py-2 text-xs font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-50"
             >
               {isResuming ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />

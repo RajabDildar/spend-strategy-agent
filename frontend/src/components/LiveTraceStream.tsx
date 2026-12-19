@@ -4,6 +4,8 @@ import { useState } from "react";
 import {
   Activity,
   AlertCircle,
+  ArrowRight,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -16,6 +18,7 @@ import {
   ShieldCheck,
   Sparkles,
   Wrench,
+  X,
   Zap,
 } from "lucide-react";
 import type { StreamStatus, TimelineEntry } from "@/hooks/useAllocateStream";
@@ -24,20 +27,21 @@ import type {
   TraceResponse,
   VerifierAuditModel,
 } from "@/lib/api";
+import { formatUsd } from "@/lib/formatters";
 
 const BASE_PIPELINE_STAGES = [
-  { id: "load_context", label: "load_context" },
-  { id: "agent", label: "agent" },
-  { id: "verify", label: "verify" },
-  { id: "save_trace", label: "save_trace" },
+  { id: "load_context", title: "1. Load Evidence", code: "load_context" },
+  { id: "agent", title: "2. Analyze & Tools", code: "agent" },
+  { id: "verify", title: "3. Verify Rules", code: "verify" },
+  { id: "save_trace", title: "4. Save Plan", code: "save_trace" },
 ] as const;
 
 const HITL_PIPELINE_STAGES = [
-  { id: "load_context", label: "load_context" },
-  { id: "agent", label: "agent" },
-  { id: "verify", label: "verify" },
-  { id: "approval_gate", label: "approval_gate" },
-  { id: "save_trace", label: "save_trace" },
+  { id: "load_context", title: "1. Load Evidence", code: "load_context" },
+  { id: "agent", title: "2. Analyze & Tools", code: "agent" },
+  { id: "verify", title: "3. Verify Rules", code: "verify" },
+  { id: "approval_gate", title: "4. Human Approval", code: "approval_gate" },
+  { id: "save_trace", title: "5. Save Plan", code: "save_trace" },
 ] as const;
 
 function RawJsonToggle({ payload }: { payload: unknown }) {
@@ -48,17 +52,17 @@ function RawJsonToggle({ payload }: { payload: unknown }) {
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-600 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
+        className="inline-flex items-center gap-1 rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 py-0.5 text-[11px] font-medium text-[var(--ink-secondary)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--ink-primary)]"
       >
         {open ? (
           <ChevronDown className="h-3 w-3" />
         ) : (
           <ChevronRight className="h-3 w-3" />
         )}
-        <span>{open ? "Hide Raw JSON" : "Raw JSON"}</span>
+        <span>{open ? "Hide payload" : "Inspect payload"}</span>
       </button>
       {open && (
-        <pre className="mt-2 max-h-64 overflow-auto rounded-lg border border-slate-200 bg-slate-950 p-3 font-mono text-[11px] leading-relaxed text-slate-100 dark:border-slate-800">
+        <pre className="mt-2 max-h-64 overflow-auto rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] p-3 font-mono text-[11px] leading-relaxed text-[var(--ink-primary)]">
           {JSON.stringify(payload, null, 2)}
         </pre>
       )}
@@ -77,6 +81,7 @@ interface LiveTraceStreamProps {
   errorMessage: string | null;
   savedTrace: TraceResponse | null;
   onOpenApprovalModal?: () => void;
+  onOpenPlanTab?: () => void;
 }
 
 export function LiveTraceStream({
@@ -90,6 +95,7 @@ export function LiveTraceStream({
   errorMessage,
   savedTrace,
   onOpenApprovalModal,
+  onOpenPlanTab,
 }: LiveTraceStreamProps) {
   const showingSavedTrace = streamStatus === "idle" && timeline.length === 0 && savedTrace !== null;
   const hasHitlEvents =
@@ -119,7 +125,6 @@ export function LiveTraceStream({
     ? savedTrace.verifier_result ?? null
     : verifierResult;
 
-  // Build retry diff if verify failed on an earlier attempt and later succeeded
   const verifierEntries = timeline.filter(
     (entry): entry is Extract<TimelineEntry, { kind: "verifier_result" }> =>
       entry.kind === "verifier_result",
@@ -131,55 +136,56 @@ export function LiveTraceStream({
 
   return (
     <section
-      aria-label="LangGraph execution timeline"
-      className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900/80"
+      aria-label="Agent execution log"
+      className="space-y-5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5"
     >
+      {/* Header */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-center gap-2">
-          <Activity className="h-4 w-4 text-indigo-500" />
-          <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
-            Live LangGraph Execution Timeline
+        <div className="flex flex-wrap items-center gap-2">
+          <Activity className="h-4 w-4 text-[var(--accent-primary)]" />
+          <h2 className="text-sm font-semibold text-[var(--ink-primary)]">
+            Agent Execution &amp; Verification Log
           </h2>
           {streamStatus === "streaming" && (
-            <span className="inline-flex items-center gap-1 rounded-full border border-indigo-300 bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700 dark:border-indigo-500/40 dark:bg-indigo-950/70 dark:text-indigo-300">
+            <span className="inline-flex items-center gap-1 rounded-full border border-[var(--accent-border)] bg-[var(--accent-tint)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--accent-primary)]">
               <Loader2 className="h-3 w-3 animate-spin" />
-              Streaming SSE
+              Running live
             </span>
           )}
           {streamStatus === "approval_required" && (
-            <span className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:border-amber-500/40 dark:bg-amber-950/70 dark:text-amber-200">
+            <span className="inline-flex items-center gap-1 rounded-full border border-[var(--state-warn-border)] bg-[var(--state-warn-bg)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--state-warn-fg)]">
               <ShieldAlert className="h-3 w-3" />
               Awaiting Approval
             </span>
           )}
           {streamStatus === "completed" && (
-            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:border-emerald-500/40 dark:bg-emerald-950/60 dark:text-emerald-300">
+            <span className="inline-flex items-center gap-1 rounded-full border border-[var(--state-pass-border)] bg-[var(--state-pass-bg)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--state-pass-fg)]">
               <CheckCircle2 className="h-3 w-3" />
-              Run Completed
+              Completed
             </span>
           )}
           {streamStatus === "cancelled" && (
-            <span className="inline-flex items-center gap-1 rounded-full border border-slate-300 bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
+            <span className="inline-flex items-center gap-1 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--ink-secondary)]">
               Cancelled
             </span>
           )}
           {showingSavedTrace && (
-            <span className="inline-flex items-center gap-1 rounded-full border border-sky-300 bg-sky-50 px-2 py-0.5 text-[11px] font-medium text-sky-800 dark:border-sky-500/40 dark:bg-sky-950/60 dark:text-sky-300">
+            <span className="inline-flex items-center gap-1 rounded-full border border-[var(--accent-border)] bg-[var(--accent-tint)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--accent-primary)]">
               Saved Trace ({savedTrace.as_of})
             </span>
           )}
         </div>
 
         {(usage || showingSavedTrace) && (
-          <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-600 dark:text-slate-300">
-            <span className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-1 font-mono dark:border-slate-700 dark:bg-slate-950">
-              <Cpu className="h-3 w-3 text-slate-400" />
+          <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--ink-secondary)]">
+            <span className="inline-flex items-center gap-1 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-2.5 py-1 font-mono tabular-nums">
+              <Cpu className="h-3 w-3 text-[var(--ink-muted)]" />
               {showingSavedTrace
-                ? `${savedTrace.token_usage.total_tokens.toLocaleString()} tokens ($${savedTrace.token_usage.estimated_cost_usd.toFixed(4)})`
-                : `${usage?.total_tokens.toLocaleString() ?? 0} tokens ($${(usage?.estimated_cost_usd ?? 0).toFixed(4)})`}
+                ? `${savedTrace.token_usage.total_tokens.toLocaleString()} tokens (${formatUsd(savedTrace.token_usage.estimated_cost_usd, { precision: "cost" })})`
+                : `${usage?.total_tokens.toLocaleString() ?? 0} tokens (${formatUsd(usage?.estimated_cost_usd ?? 0, { precision: "cost" })})`}
             </span>
             {fallbackUsed && (
-              <span className="rounded-md border border-amber-300 bg-amber-50 px-2 py-1 font-medium text-amber-800 dark:border-amber-500/40 dark:bg-amber-950/60 dark:text-amber-200">
+              <span className="rounded-md border border-[var(--state-warn-border)] bg-[var(--state-warn-bg)] px-2 py-1 font-medium text-[var(--state-warn-fg)]">
                 Deterministic Fallback
               </span>
             )}
@@ -189,7 +195,7 @@ export function LiveTraceStream({
 
       {/* Stage Stepper */}
       <div
-        className={`mt-4 grid grid-cols-2 gap-2 ${
+        className={`grid grid-cols-2 gap-2 ${
           pipelineStages.length === 5 ? "sm:grid-cols-5" : "sm:grid-cols-4"
         }`}
       >
@@ -202,25 +208,28 @@ export function LiveTraceStream({
           return (
             <div
               key={stage.id}
-              className={`flex items-center justify-between rounded-xl border px-3 py-2 text-xs font-medium transition ${
+              className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-2.5 text-xs transition-colors ${
                 isPausedAtGate
-                  ? "border-amber-500 bg-amber-50 text-amber-900 shadow-xs dark:border-amber-400 dark:bg-amber-950/60 dark:text-amber-200"
+                  ? "border-[var(--state-warn-border)] bg-[var(--state-warn-bg)] text-[var(--state-warn-fg)]"
                   : isActive
-                    ? "border-indigo-500 bg-indigo-50 text-indigo-900 shadow-xs dark:border-indigo-400 dark:bg-indigo-950/70 dark:text-indigo-200"
+                    ? "border-[var(--accent-primary)] bg-[var(--accent-tint)] text-[var(--accent-primary)]"
                     : isDone
-                      ? "border-emerald-300/80 bg-emerald-50/80 text-emerald-900 dark:border-emerald-500/40 dark:bg-emerald-950/40 dark:text-emerald-200"
-                      : "border-slate-200 bg-slate-50 text-slate-500 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-400"
+                      ? "border-[var(--state-pass-border)] bg-[var(--state-pass-bg)] text-[var(--state-pass-fg)]"
+                      : "border-[var(--border-hairline)] bg-[var(--bg-subtle)]/60 text-[var(--ink-muted)]"
               }`}
             >
-              <span className="font-mono">{stage.label}</span>
+              <div>
+                <div className="font-medium leading-tight">{stage.title}</div>
+                <div className="mt-0.5 font-mono text-[10px] opacity-75">{stage.code}</div>
+              </div>
               {isPausedAtGate ? (
-                <ShieldAlert className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
+                <ShieldAlert className="h-4 w-4 shrink-0" />
               ) : isActive ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-600 dark:text-indigo-400" />
+                <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
               ) : isDone ? (
-                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                <CheckCircle2 className="h-4 w-4 shrink-0" />
               ) : (
-                <span className="h-2 w-2 rounded-full bg-slate-300 dark:bg-slate-700" />
+                <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--border-strong)]" />
               )}
             </div>
           );
@@ -229,20 +238,20 @@ export function LiveTraceStream({
 
       {/* Retry Resolution Diff */}
       {lastPassed && firstFailedErrors.length > 0 && (
-        <div className="mt-3 rounded-xl border border-amber-300/80 bg-amber-50/70 p-3 text-xs dark:border-amber-500/40 dark:bg-amber-950/40">
-          <div className="flex items-center gap-1.5 font-semibold text-amber-900 dark:text-amber-200">
+        <div className="rounded-lg border border-[var(--state-warn-border)] bg-[var(--state-warn-bg)] p-3.5 text-xs text-[var(--state-warn-fg)]">
+          <div className="flex items-center gap-1.5 font-semibold">
             <RefreshCw className="h-3.5 w-3.5" />
             <span>
-              Verifier Self-Repair Succeeded ({effectiveRetries} retr
+              Verifier Auto-Repair Succeeded ({effectiveRetries} retr
               {effectiveRetries === 1 ? "y" : "ies"})
             </span>
           </div>
-          <ul className="mt-1.5 list-disc space-y-0.5 pl-5 text-[11px] text-amber-800 dark:text-amber-300">
+          <ul className="mt-1.5 list-disc space-y-0.5 pl-5 text-[11px]">
             {firstFailedErrors.map((err, idx) => (
               <li key={idx}>
                 <span className="line-through opacity-75">{err}</span>{" "}
-                <span className="font-semibold text-emerald-700 dark:text-emerald-300">
-                  → resolved on retry
+                <span className="font-semibold text-[var(--state-pass-fg)]">
+                  — resolved on retry
                 </span>
               </li>
             ))}
@@ -254,11 +263,11 @@ export function LiveTraceStream({
       {errorMessage && (
         <div
           role="alert"
-          className="mt-4 flex items-start gap-2.5 rounded-xl border border-rose-300 bg-rose-50 p-3.5 text-xs text-rose-900 dark:border-rose-500/40 dark:bg-rose-950/50 dark:text-rose-200"
+          className="flex items-start gap-2.5 rounded-lg border border-[var(--state-fail-border)] bg-[var(--state-fail-bg)] p-3.5 text-xs text-[var(--state-fail-fg)]"
         >
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" />
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
           <div>
-            <p className="font-semibold">Execution Error</p>
+            <p className="font-semibold">Run Failed</p>
             <p className="mt-0.5 font-mono text-[11px]">{errorMessage}</p>
           </div>
         </div>
@@ -266,30 +275,26 @@ export function LiveTraceStream({
 
       {/* Idle Empty State */}
       {streamStatus === "idle" && timeline.length === 0 && !showingSavedTrace && (
-        <div className="mt-4 rounded-xl border border-dashed border-slate-300 bg-slate-50/60 px-4 py-8 text-center text-xs text-slate-500 dark:border-slate-700 dark:bg-slate-950/40 dark:text-slate-400">
-          Click <strong className="text-slate-700 dark:text-slate-200">Run Spend Agent</strong>{" "}
-          above to open a direct <code className="font-mono">POST /api/v1/allocate/stream</code>{" "}
-          SSE stream and watch nodes, tools, and verifier checks in real time.
+        <div className="rounded-lg border border-dashed border-[var(--border-strong)] bg-[var(--bg-subtle)]/40 px-4 py-8 text-center text-xs text-[var(--ink-secondary)]">
+          Click <strong className="text-[var(--ink-primary)]">Run Spend Agent</strong> above to
+          stream every reasoning step, tool check, and guardrail verification live.
         </div>
       )}
 
-      {/* Live SSE Event Feed */}
+      {/* Live SSE Event Feed (vertical hairline rail) */}
       {timeline.length > 0 && (
-        <ol className="mt-4 space-y-2.5">
+        <ol className="space-y-3 border-l-2 border-[var(--border-hairline)] pl-4">
           {timeline.map((entry) => {
             if (entry.kind === "run_started") {
               return (
-                <li
-                  key={entry.id}
-                  className="rounded-xl border border-indigo-200 bg-indigo-50/60 p-3 text-xs dark:border-indigo-500/30 dark:bg-indigo-950/30"
-                >
+                <li key={entry.id} className="text-xs">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 font-semibold text-indigo-900 dark:text-indigo-200">
-                      <PlayCircle className="h-3.5 w-3.5 text-indigo-500" />
-                      run_started · <code className="font-mono">{entry.payload.run_id}</code>
+                    <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--accent-primary)]">
+                      <PlayCircle className="h-3.5 w-3.5" />
+                      Started Run · <code className="font-mono">{entry.payload.run_id}</code>
                     </span>
-                    <span className="font-mono text-[11px] text-indigo-700 dark:text-indigo-300">
-                      as_of={entry.payload.as_of} · budget=${entry.payload.budget_usd}
+                    <span className="font-mono text-[11px] text-[var(--ink-muted)] tabular-nums">
+                      as_of={entry.payload.as_of} · budget={formatUsd(entry.payload.budget_usd)}
                     </span>
                   </div>
                   <RawJsonToggle payload={entry.payload} />
@@ -305,21 +310,21 @@ export function LiveTraceStream({
               return (
                 <li
                   key={entry.id}
-                  className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-xs dark:border-slate-800 dark:bg-slate-950/60"
+                  className="border-t border-[var(--border-hairline)] pt-3 text-xs"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 font-semibold text-slate-900 dark:text-white">
-                      <Database className="h-3.5 w-3.5 text-emerald-500" />
-                      node_completed:{" "}
-                      <code className="rounded bg-slate-200/80 px-1.5 py-0.5 font-mono text-[11px] dark:bg-slate-800">
+                    <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--ink-primary)]">
+                      <Database className="h-3.5 w-3.5 text-[var(--state-pass-fg)]" />
+                      Stage finished:
+                      <code className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[11px]">
                         {entry.payload.node}
                       </code>
                     </span>
-                    <span className="rounded-full border border-slate-200 bg-white px-2 py-0.5 font-mono text-[11px] text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300">
+                    <span className="font-mono text-[11px] text-[var(--ink-muted)] tabular-nums">
                       {entry.payload.duration_ms.toFixed(1)} ms
                     </span>
                   </div>
-                  <p className="mt-1.5 text-slate-700 dark:text-slate-300">{message}</p>
+                  <p className="mt-1 text-[var(--ink-secondary)]">{message}</p>
                   <RawJsonToggle payload={entry.payload} />
                 </li>
               );
@@ -329,27 +334,26 @@ export function LiveTraceStream({
               return (
                 <li
                   key={entry.id}
-                  className="ml-4 rounded-xl border border-cyan-200/90 bg-cyan-50/60 p-3 text-xs dark:border-cyan-500/30 dark:bg-cyan-950/30"
+                  className="ml-3 rounded-lg border border-[var(--state-info-border)] bg-[var(--state-info-bg)]/60 p-3 text-xs"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 font-semibold text-cyan-950 dark:text-cyan-200">
-                      <Wrench className="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-400" />
-                      tool_called:{" "}
-                      <code className="font-mono">{entry.payload.tool_name}</code>
+                    <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--state-info-fg)]">
+                      <Wrench className="h-3.5 w-3.5" />
+                      Tool check: <code className="font-mono">{entry.payload.tool_name}</code>
                     </span>
                     <span
-                      className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                      className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium ${
                         entry.payload.cache_hit
-                          ? "border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-500/40 dark:bg-emerald-950/60 dark:text-emerald-300"
-                          : "border-indigo-300 bg-indigo-50 text-indigo-800 dark:border-indigo-500/40 dark:bg-indigo-950/60 dark:text-indigo-300"
+                          ? "border-[var(--state-pass-border)] bg-[var(--state-pass-bg)] text-[var(--state-pass-fg)]"
+                          : "border-[var(--accent-border)] bg-[var(--accent-tint)] text-[var(--accent-primary)]"
                       }`}
                     >
                       <Zap className="h-2.5 w-2.5" />
-                      {entry.payload.cache_hit ? "cache_hit" : "live_call"}
+                      {entry.payload.cache_hit ? "Cached" : "Live check"}
                     </span>
                   </div>
                   {entry.payload.result_preview && (
-                    <p className="mt-1.5 text-slate-700 dark:text-slate-300">
+                    <p className="mt-1 text-[var(--ink-secondary)]">
                       {entry.payload.result_preview}
                     </p>
                   )}
@@ -363,21 +367,25 @@ export function LiveTraceStream({
               return (
                 <li
                   key={entry.id}
-                  className={`rounded-xl border p-3 text-xs ${
+                  className={`rounded-lg border p-3 text-xs ${
                     passed
-                      ? "border-emerald-300/80 bg-emerald-50/70 dark:border-emerald-500/40 dark:bg-emerald-950/30"
-                      : "border-rose-300/80 bg-rose-50/70 dark:border-rose-500/40 dark:bg-rose-950/30"
+                      ? "border-[var(--state-pass-border)] bg-[var(--state-pass-bg)]/70"
+                      : "border-[var(--state-fail-border)] bg-[var(--state-fail-bg)]/70"
                   }`}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 font-semibold">
+                    <span
+                      className={`inline-flex items-center gap-1.5 font-semibold ${
+                        passed ? "text-[var(--state-pass-fg)]" : "text-[var(--state-fail-fg)]"
+                      }`}
+                    >
                       {passed ? (
-                        <ShieldCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                        <ShieldCheck className="h-4 w-4" />
                       ) : (
-                        <ShieldAlert className="h-4 w-4 text-rose-600 dark:text-rose-400" />
+                        <ShieldAlert className="h-4 w-4" />
                       )}
                       <span>
-                        verifier_result: {passed ? "PASSED" : "FAILED"} (attempt{" "}
+                        Verifier {passed ? "Passed" : "Failed"} (attempt{" "}
                         {entry.payload.retry_count + 1})
                       </span>
                     </span>
@@ -385,19 +393,20 @@ export function LiveTraceStream({
                       {Object.entries(entry.payload.checks).map(([chk, ok]) => (
                         <span
                           key={chk}
-                          className={`rounded px-1.5 py-0.5 font-mono text-[10px] ${
+                          className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10px] ${
                             ok
-                              ? "bg-emerald-200/70 text-emerald-900 dark:bg-emerald-900/60 dark:text-emerald-200"
-                              : "bg-rose-200/70 text-rose-900 dark:bg-rose-900/60 dark:text-rose-200"
+                              ? "bg-white/80 text-[var(--state-pass-fg)]"
+                              : "bg-white/80 text-[var(--state-fail-fg)]"
                           }`}
                         >
-                          {ok ? "✓" : "✕"} {chk}
+                          {ok ? <Check className="h-2.5 w-2.5" /> : <X className="h-2.5 w-2.5" />}
+                          {chk}
                         </span>
                       ))}
                     </div>
                   </div>
                   {entry.payload.errors.length > 0 && (
-                    <ul className="mt-2 list-disc space-y-0.5 pl-5 text-[11px] text-rose-800 dark:text-rose-200">
+                    <ul className="mt-2 list-disc space-y-0.5 pl-5 text-[11px] text-[var(--state-fail-fg)]">
                       {entry.payload.errors.map((err, idx) => (
                         <li key={idx}>{err}</li>
                       ))}
@@ -412,27 +421,27 @@ export function LiveTraceStream({
               return (
                 <li
                   key={entry.id}
-                  className="rounded-xl border border-amber-300 bg-amber-50/80 p-3 text-xs dark:border-amber-500/40 dark:bg-amber-950/40"
+                  className="rounded-lg border border-[var(--state-warn-border)] bg-[var(--state-warn-bg)] p-3 text-xs text-[var(--state-warn-fg)]"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 font-semibold text-amber-900 dark:text-amber-200">
-                      <ShieldAlert className="h-4 w-4 text-amber-600 dark:text-amber-400" />
-                      approval_required ·{" "}
+                    <span className="inline-flex items-center gap-1.5 font-semibold">
+                      <ShieldAlert className="h-4 w-4" />
+                      Approval Gate Paused ·{" "}
                       <code className="font-mono">{entry.payload.thread_id}</code>
                     </span>
                     <div className="flex items-center gap-2">
-                      <span className="font-mono text-[11px] text-amber-800 dark:text-amber-300">
-                        allocated=${entry.payload.total_allocated_usd}
+                      <span className="font-mono text-[11px] tabular-nums">
+                        {formatUsd(entry.payload.total_allocated_usd)}
                         {entry.payload.require_approval_above_usd !== null &&
                         entry.payload.require_approval_above_usd !== undefined
-                          ? ` > $${entry.payload.require_approval_above_usd}`
+                          ? ` > ${formatUsd(entry.payload.require_approval_above_usd)}`
                           : ""}
                       </span>
                       {streamStatus === "approval_required" && onOpenApprovalModal && (
                         <button
                           type="button"
                           onClick={onOpenApprovalModal}
-                          className="rounded-lg bg-amber-600 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-amber-700"
+                          className="rounded-md bg-[var(--state-warn-fg)] px-2.5 py-1 text-[11px] font-semibold text-white transition-opacity hover:opacity-90"
                         >
                           Review &amp; Decide
                         </button>
@@ -440,7 +449,7 @@ export function LiveTraceStream({
                     </div>
                   </div>
                   {entry.payload.trigger_reasons.length > 0 && (
-                    <ul className="mt-1.5 list-disc space-y-0.5 pl-5 text-[11px] text-amber-900 dark:text-amber-200">
+                    <ul className="mt-1.5 list-disc space-y-0.5 pl-5 text-[11px]">
                       {entry.payload.trigger_reasons.map((r, i) => (
                         <li key={i}>{r}</li>
                       ))}
@@ -455,17 +464,29 @@ export function LiveTraceStream({
               return (
                 <li
                   key={entry.id}
-                  className="rounded-xl border border-emerald-300 bg-emerald-50 p-3 text-xs dark:border-emerald-500/40 dark:bg-emerald-950/40"
+                  className="rounded-lg border border-[var(--state-pass-border)] bg-[var(--state-pass-bg)] p-3.5 text-xs text-[var(--state-pass-fg)]"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-900 dark:text-emerald-200">
-                      <Sparkles className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-                      run_completed · model={entry.payload.usage.model ?? "n/a"}
+                    <span className="inline-flex items-center gap-1.5 font-semibold">
+                      <Sparkles className="h-3.5 w-3.5" />
+                      Plan Verified &amp; Saved ({entry.payload.usage.model ?? "deterministic"})
                     </span>
-                    <span className="font-mono text-[11px] text-emerald-800 dark:text-emerald-300">
-                      {entry.payload.plan.allocations_json?.length ?? 0} allocation(s) · $
-                      {entry.payload.plan.unallocated_budget_usd} unallocated
-                    </span>
+                    <div className="flex items-center gap-2.5">
+                      <span className="font-mono text-[11px] tabular-nums">
+                        {entry.payload.plan.allocations_json?.length ?? 0} allocation(s) ·{" "}
+                        {formatUsd(entry.payload.plan.unallocated_budget_usd)} reserve
+                      </span>
+                      {onOpenPlanTab && (
+                        <button
+                          type="button"
+                          onClick={onOpenPlanTab}
+                          className="inline-flex items-center gap-1 rounded-md bg-[var(--state-pass-fg)] px-2.5 py-1 text-[11px] font-semibold text-white transition-opacity hover:opacity-90"
+                        >
+                          View Plan
+                          <ArrowRight className="h-3 w-3" />
+                        </button>
+                      )}
+                    </div>
                   </div>
                   <RawJsonToggle payload={entry.payload} />
                 </li>
@@ -475,10 +496,10 @@ export function LiveTraceStream({
             return (
               <li
                 key={entry.id}
-                className="rounded-xl border border-rose-300 bg-rose-50 p-3 text-xs dark:border-rose-500/40 dark:bg-rose-950/50"
+                className="rounded-lg border border-[var(--state-fail-border)] bg-[var(--state-fail-bg)] p-3 text-xs text-[var(--state-fail-fg)]"
               >
-                <div className="font-semibold text-rose-900 dark:text-rose-200">
-                  run_error: {entry.payload.error_code} — {entry.payload.message}
+                <div className="font-semibold">
+                  {entry.payload.error_code} — {entry.payload.message}
                 </div>
                 <RawJsonToggle payload={entry.payload} />
               </li>
@@ -489,40 +510,47 @@ export function LiveTraceStream({
 
       {/* Pre-existing Saved Trace Audit Summary */}
       {showingSavedTrace && (
-        <div className="mt-4 space-y-3">
+        <div className="space-y-4">
           {effectiveVerifier && (
             <div
-              className={`rounded-xl border p-3 text-xs ${
+              className={`rounded-lg border p-3.5 text-xs ${
                 effectiveVerifier.passed
-                  ? "border-emerald-300/80 bg-emerald-50/70 dark:border-emerald-500/40 dark:bg-emerald-950/30"
-                  : "border-rose-300/80 bg-rose-50/70 dark:border-rose-500/40 dark:bg-rose-950/30"
+                  ? "border-[var(--state-pass-border)] bg-[var(--state-pass-bg)]/70"
+                  : "border-[var(--state-fail-border)] bg-[var(--state-fail-bg)]/70"
               }`}
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 font-semibold">
+                <span
+                  className={`inline-flex items-center gap-1.5 font-semibold ${
+                    effectiveVerifier.passed
+                      ? "text-[var(--state-pass-fg)]"
+                      : "text-[var(--state-fail-fg)]"
+                  }`}
+                >
                   {effectiveVerifier.passed ? (
-                    <ShieldCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                    <ShieldCheck className="h-4 w-4" />
                   ) : (
-                    <ShieldAlert className="h-4 w-4 text-rose-600 dark:text-rose-400" />
+                    <ShieldAlert className="h-4 w-4" />
                   )}
                   Saved Verifier Audit ({effectiveVerifier.passed ? "PASSED" : "FAILED"}, retries:{" "}
                   {savedTrace.retries_used})
                 </span>
-                <span className="font-mono text-[11px] opacity-80">
+                <span className="font-mono text-[11px] text-[var(--ink-secondary)]">
                   saved {savedTrace.saved_at}
                 </span>
               </div>
-              <div className="mt-2 flex flex-wrap gap-1">
+              <div className="mt-2.5 flex flex-wrap gap-1.5">
                 {Object.entries(effectiveVerifier.checks ?? {}).map(([chk, ok]) => (
                   <span
                     key={chk}
-                    className={`rounded px-1.5 py-0.5 font-mono text-[10px] ${
+                    className={`inline-flex items-center gap-1 rounded px-2 py-0.5 font-mono text-[10px] ${
                       ok
-                        ? "bg-emerald-200/70 text-emerald-900 dark:bg-emerald-900/60 dark:text-emerald-200"
-                        : "bg-rose-200/70 text-rose-900 dark:bg-rose-900/60 dark:text-rose-200"
+                        ? "bg-white text-[var(--state-pass-fg)]"
+                        : "bg-white text-[var(--state-fail-fg)]"
                     }`}
                   >
-                    {ok ? "✓" : "✕"} {chk}
+                    {ok ? <Check className="h-2.5 w-2.5" /> : <X className="h-2.5 w-2.5" />}
+                    {chk}
                   </span>
                 ))}
               </div>
@@ -532,38 +560,37 @@ export function LiveTraceStream({
 
           {(savedTrace.tool_calls ?? []).length > 0 && (
             <div className="space-y-2">
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                Recorded Tool Calls ({savedTrace.tool_calls?.length ?? 0})
+              <p className="text-[11px] font-semibold tracking-wide text-[var(--ink-muted)] uppercase">
+                Recorded Tool Checks ({savedTrace.tool_calls?.length ?? 0})
               </p>
-              {(savedTrace.tool_calls ?? []).map((tc, idx) => {
-                const toolName = String(tc.tool ?? "tool");
-                const isCacheHit = Boolean(tc.cache_hit);
-                return (
-                  <div
-                    key={idx}
-                    className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-xs dark:border-slate-800 dark:bg-slate-950/60"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="inline-flex items-center gap-1.5 font-mono font-semibold text-slate-800 dark:text-slate-200">
-                        <Wrench className="h-3.5 w-3.5 text-cyan-500" />
-                        {toolName}({JSON.stringify(tc.args ?? {})})
-                      </span>
-                      {"cache_hit" in tc && (
-                        <span
-                          className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
-                            isCacheHit
-                              ? "border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-500/40 dark:bg-emerald-950/60 dark:text-emerald-300"
-                              : "border-indigo-300 bg-indigo-50 text-indigo-800 dark:border-indigo-500/40 dark:bg-indigo-950/60 dark:text-indigo-300"
-                          }`}
-                        >
-                          {isCacheHit ? "cache_hit" : "live_call"}
+              <div className="divide-y divide-[var(--border-hairline)] rounded-lg border border-[var(--border-hairline)]">
+                {(savedTrace.tool_calls ?? []).map((tc, idx) => {
+                  const toolName = String(tc.tool ?? "tool");
+                  const isCacheHit = Boolean(tc.cache_hit);
+                  return (
+                    <div key={idx} className="p-3 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 font-mono font-semibold text-[var(--ink-primary)]">
+                          <Wrench className="h-3.5 w-3.5 text-[var(--state-info-fg)]" />
+                          {toolName}({JSON.stringify(tc.args ?? {})})
                         </span>
-                      )}
+                        {"cache_hit" in tc && (
+                          <span
+                            className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${
+                              isCacheHit
+                                ? "border-[var(--state-pass-border)] bg-[var(--state-pass-bg)] text-[var(--state-pass-fg)]"
+                                : "border-[var(--accent-border)] bg-[var(--accent-tint)] text-[var(--accent-primary)]"
+                            }`}
+                          >
+                            {isCacheHit ? "Cached" : "Live check"}
+                          </span>
+                        )}
+                      </div>
+                      <RawJsonToggle payload={tc} />
                     </div>
-                    <RawJsonToggle payload={tc} />
-                  </div>
-                );
-              })}
+                  );
+                })}
+              </div>
             </div>
           )}
         </div>

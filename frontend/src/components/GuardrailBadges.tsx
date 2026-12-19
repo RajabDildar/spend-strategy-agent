@@ -11,6 +11,25 @@ import {
 } from "lucide-react";
 import type { MetricStatus } from "@/lib/api";
 
+const STATUS_SHORT_LABEL: Record<MetricStatus, string> = {
+  confirmed: "Settled",
+  pending: "Pending",
+  partial_window: "Partial Window",
+  projected: "Projected",
+  unavailable: "No Data",
+};
+
+export function formatMetricStatusLabel(status: MetricStatus): string {
+  return STATUS_SHORT_LABEL[status] ?? status;
+}
+
+export function formatMetricUnitSuffix(unit?: string): string {
+  if (!unit || unit === "pct" || unit === "%" || unit === "percent") {
+    return "%";
+  }
+  return ` ${unit}`;
+}
+
 interface MetricStatusPillProps {
   status: MetricStatus;
   meetsLimit?: boolean | null;
@@ -19,60 +38,41 @@ interface MetricStatusPillProps {
 
 export function MetricStatusPill({
   status,
-  meetsLimit,
   label,
 }: MetricStatusPillProps) {
+  const displayLabel = label ?? formatMetricStatusLabel(status);
+
   if (status === "confirmed") {
-    const failed = meetsLimit === false;
     return (
-      <span
-        className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium ${
-          failed
-            ? "border-rose-300/80 bg-rose-50 text-rose-800 dark:border-rose-500/40 dark:bg-rose-950/60 dark:text-rose-300"
-            : "border-emerald-300/80 bg-emerald-50 text-emerald-800 dark:border-emerald-500/40 dark:bg-emerald-950/60 dark:text-emerald-300"
-        }`}
-      >
-        {failed ? (
-          <AlertTriangle className="h-3 w-3" />
-        ) : (
-          <CheckCircle2 className="h-3 w-3" />
-        )}
-        <span>{label ?? "confirmed"}</span>
+      <span className="inline-flex items-center gap-1 rounded-full border border-[var(--state-pass-border)] bg-[var(--state-pass-bg)] px-2 py-0.5 text-[11px] font-medium text-[var(--state-pass-fg)]">
+        <CheckCircle2 className="h-3 w-3" />
+        <span>{displayLabel}</span>
       </span>
     );
   }
 
-  if (status === "pending") {
+  if (status === "pending" || status === "partial_window") {
     return (
-      <span className="inline-flex items-center gap-1 rounded-full border border-amber-300/80 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:border-amber-500/40 dark:bg-amber-950/60 dark:text-amber-300">
+      <span className="inline-flex items-center gap-1 rounded-full border border-[var(--state-warn-border)] bg-[var(--state-warn-bg)] px-2 py-0.5 text-[11px] font-medium text-[var(--state-warn-fg)]">
         <Clock className="h-3 w-3" />
-        <span>{label ?? "pending"}</span>
-      </span>
-    );
-  }
-
-  if (status === "partial_window") {
-    return (
-      <span className="inline-flex items-center gap-1 rounded-full border border-orange-300/80 bg-orange-50 px-2 py-0.5 text-[11px] font-medium text-orange-800 dark:border-orange-500/40 dark:bg-orange-950/60 dark:text-orange-300">
-        <Clock className="h-3 w-3" />
-        <span>{label ?? "partial_window"}</span>
+        <span>{displayLabel}</span>
       </span>
     );
   }
 
   if (status === "projected") {
     return (
-      <span className="inline-flex items-center gap-1 rounded-full border border-indigo-300/80 bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-800 dark:border-indigo-500/40 dark:bg-indigo-950/60 dark:text-indigo-300">
+      <span className="inline-flex items-center gap-1 rounded-full border border-[var(--accent-border)] bg-[var(--accent-tint)] px-2 py-0.5 text-[11px] font-medium text-[var(--accent-primary)]">
         <Sparkles className="h-3 w-3" />
-        <span>{label ?? "projected"}</span>
+        <span>{displayLabel}</span>
       </span>
     );
   }
 
   return (
-    <span className="inline-flex items-center gap-1 rounded-full border border-slate-300 bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400">
+    <span className="inline-flex items-center gap-1 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--ink-secondary)]">
       <MinusCircle className="h-3 w-3" />
-      <span>{label ?? "unavailable"}</span>
+      <span>{displayLabel}</span>
     </span>
   );
 }
@@ -90,13 +90,13 @@ export function MeetsLimitPill({
   limit,
   unit = "%",
 }: MeetsLimitPillProps) {
-  const unitSuffix = unit === "pct" || unit === "%" ? "%" : ` ${unit}`;
+  const unitSuffix = formatMetricUnitSuffix(unit);
 
   if (meetsLimit === true) {
     return (
-      <span className="inline-flex items-center gap-1 rounded-full border border-emerald-300/80 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800 dark:border-emerald-500/40 dark:bg-emerald-950/60 dark:text-emerald-300">
+      <span className="inline-flex items-center gap-1 rounded-full border border-[var(--state-pass-border)] bg-[var(--state-pass-bg)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--state-pass-fg)]">
         <CheckCircle2 className="h-3 w-3" />
-        <span>
+        <span className="tabular-nums">
           Pass ({operator} {limit}
           {unitSuffix})
         </span>
@@ -106,9 +106,9 @@ export function MeetsLimitPill({
 
   if (meetsLimit === false) {
     return (
-      <span className="inline-flex items-center gap-1 rounded-full border border-rose-300/80 bg-rose-50 px-2 py-0.5 text-[11px] font-semibold text-rose-800 dark:border-rose-500/40 dark:bg-rose-950/60 dark:text-rose-300">
+      <span className="inline-flex items-center gap-1 rounded-full border border-[var(--state-fail-border)] bg-[var(--state-fail-bg)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--state-fail-fg)]">
         <AlertTriangle className="h-3 w-3" />
-        <span>
+        <span className="tabular-nums">
           Fail ({operator} {limit}
           {unitSuffix})
         </span>
@@ -117,9 +117,9 @@ export function MeetsLimitPill({
   }
 
   return (
-    <span className="inline-flex items-center gap-1 rounded-full border border-amber-300/80 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:border-amber-500/40 dark:bg-amber-950/60 dark:text-amber-300">
+    <span className="inline-flex items-center gap-1 rounded-full border border-[var(--state-warn-border)] bg-[var(--state-warn-bg)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--state-warn-fg)]">
       <HelpCircle className="h-3 w-3" />
-      <span>
+      <span className="tabular-nums">
         Unsettled ({operator} {limit}
         {unitSuffix})
       </span>
@@ -136,10 +136,10 @@ export function StatusFlipBadge({
 }) {
   if (fromStatus === toStatus) return null;
   return (
-    <span className="inline-flex items-center gap-1 rounded-md border border-indigo-300 bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-800 shadow-2xs dark:border-indigo-500/50 dark:bg-indigo-950/70 dark:text-indigo-200">
-      <span>{fromStatus}</span>
+    <span className="inline-flex items-center gap-1 rounded-md border border-[var(--accent-border)] bg-[var(--accent-tint)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--accent-primary)]">
+      <span>{formatMetricStatusLabel(fromStatus)}</span>
       <ArrowRight className="h-2.5 w-2.5" />
-      <span>{toStatus}</span>
+      <span>{formatMetricStatusLabel(toStatus)}</span>
     </span>
   );
 }

@@ -3,21 +3,16 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
-  Activity,
   AlertCircle,
   AlertTriangle,
-  ArrowUpRight,
+  ArrowRight,
   CheckCircle2,
-  Coins,
   Cpu,
-  Database,
   Filter,
   Loader2,
   Play,
   RefreshCw,
   Scale,
-  ShieldAlert,
-  ShieldCheck,
   Sparkles,
   XCircle,
 } from "lucide-react";
@@ -40,63 +35,58 @@ import {
   type EvaluateResponse,
   type HealthResponse,
 } from "@/lib/api";
+import { formatNumber, formatUsd } from "@/lib/formatters";
 
 type VerdictFilter = "ALL" | "PASS" | "PASS_WITH_WARNINGS" | "FAIL";
 type JudgeProviderChoice = "default" | "gemini" | "openai";
 
-function formatNumber(n: number): string {
-  return n.toLocaleString("en-US");
-}
-
-function formatUsd(amount: number): string {
-  if (amount === 0) return "$0.00";
-  if (amount < 0.01) return `$${amount.toFixed(6)}`;
-  return `$${amount.toFixed(4)}`;
-}
+const LIGHT_TOOLTIP_STYLE = {
+  backgroundColor: "#FFFFFF",
+  border: "1px solid #E5E5E0",
+  borderRadius: "8px",
+  fontSize: "12px",
+  color: "#141619",
+  boxShadow: "0 4px 12px rgba(20, 22, 25, 0.08)",
+};
 
 function pctLabel(passed: number, total: number): string {
   if (total <= 0) return "—";
   return `${((passed / total) * 100).toFixed(1)}%`;
 }
 
-function pctWidth(passed: number, total: number): number {
-  if (total <= 0) return 0;
-  return Math.min(100, Math.max(0, (passed / total) * 100));
-}
-
 function VerdictPill({ verdict }: { verdict: EvaluateCaseVerdict["final_verdict"] }) {
   if (verdict === "PASS") {
     return (
-      <span className="inline-flex items-center gap-1 rounded-full border border-emerald-300/80 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800 dark:border-emerald-500/40 dark:bg-emerald-950/60 dark:text-emerald-300">
+      <span className="inline-flex items-center gap-1 rounded-full border border-[var(--state-pass-border)] bg-[var(--state-pass-bg)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--state-pass-fg)]">
         <CheckCircle2 className="h-3 w-3" />
-        PASS
+        Pass
       </span>
     );
   }
   if (verdict === "PASS_WITH_WARNINGS") {
     return (
-      <span className="inline-flex items-center gap-1 rounded-full border border-amber-300/80 bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800 dark:border-amber-500/40 dark:bg-amber-950/60 dark:text-amber-300">
+      <span className="inline-flex items-center gap-1 rounded-full border border-[var(--state-warn-border)] bg-[var(--state-warn-bg)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--state-warn-fg)]">
         <AlertTriangle className="h-3 w-3" />
-        WARN
+        Warning
       </span>
     );
   }
   return (
-    <span className="inline-flex items-center gap-1 rounded-full border border-rose-300/80 bg-rose-50 px-2.5 py-0.5 text-[11px] font-semibold text-rose-800 dark:border-rose-500/40 dark:bg-rose-950/60 dark:text-rose-300">
+    <span className="inline-flex items-center gap-1 rounded-full border border-[var(--state-fail-border)] bg-[var(--state-fail-bg)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--state-fail-fg)]">
       <XCircle className="h-3 w-3" />
-      FAIL
+      Fail
     </span>
   );
 }
 
-function CheckDot({ ok, label }: { ok: boolean; label: string }) {
+function CheckPill({ ok, label }: { ok: boolean; label: string }) {
   return (
     <span
-      title={`${label}: ${ok ? "PASS" : "FAIL"}`}
-      className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium ${
+      title={`${label}: ${ok ? "Pass" : "Fail"}`}
+      className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-medium ${
         ok
-          ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300"
-          : "bg-rose-50 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300"
+          ? "border-[var(--state-pass-border)] bg-[var(--state-pass-bg)] text-[var(--state-pass-fg)]"
+          : "border-[var(--state-fail-border)] bg-[var(--state-fail-bg)] text-[var(--state-fail-fg)]"
       }`}
     >
       {ok ? <CheckCircle2 className="h-3 w-3" /> : <XCircle className="h-3 w-3" />}
@@ -197,11 +187,7 @@ export default function EvaluateDashboardPage() {
     const dist = summary?.retry_distribution ?? {};
     const entries = Object.entries(dist).sort((a, b) => Number(a[0]) - Number(b[0]));
     if (entries.length === 0) {
-      return [
-        { retries: "0 retries", count: 0 },
-        { retries: "1 retry", count: 0 },
-        { retries: "2 retries", count: 0 },
-      ];
+      return [];
     }
     return entries.map(([retryStr, count]) => {
       const n = Number(retryStr);
@@ -212,19 +198,27 @@ export default function EvaluateDashboardPage() {
     });
   }, [summary]);
 
+  const hasJudgeScores = Boolean(
+    summary &&
+      (evaluation?.run_llm_judge ||
+        summary.judge_pass_count > 0 ||
+        summary.judge_warn_count > 0 ||
+        summary.judge_fail_count > 0),
+  );
+
   const judgeBreakdownData = useMemo(() => {
     if (!evaluation || !summary) return [];
     const verdicts = evaluation.verdicts ?? [];
     const detOnlyCount = verdicts.filter((v) => v.judge_status === "DET_ONLY").length;
     const skippedCount = verdicts.filter((v) => v.judge_status === "SKIPPED").length;
     return [
-      { label: "Judge PASS", count: summary.judge_pass_count, color: "#10b981" },
-      { label: "Judge WARN", count: summary.judge_warn_count, color: "#f59e0b" },
-      { label: "Judge FAIL", count: summary.judge_fail_count, color: "#ef4444" },
+      { label: "Pass", count: summary.judge_pass_count, color: "#047857" },
+      { label: "Warn", count: summary.judge_warn_count, color: "#B45309" },
+      { label: "Fail", count: summary.judge_fail_count, color: "#B91C1C" },
       {
-        label: "Det Only / Skipped",
+        label: "Det Only",
         count: detOnlyCount + skippedCount,
-        color: "#64748b",
+        color: "#68707D",
       },
     ];
   }, [evaluation, summary]);
@@ -260,22 +254,20 @@ export default function EvaluateDashboardPage() {
   }, [evaluation, searchQuery, verdictFilter]);
 
   return (
-    <div className="space-y-6">
-      {/* Page Header & Controls */}
-      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900/80">
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-          <div className="space-y-1">
+    <div className="space-y-8">
+      {/* Page Header & Judge Configuration */}
+      <section className="overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
+        <div className="flex flex-col gap-4 p-5 lg:flex-row lg:items-center lg:justify-between">
+          <div className="max-w-[68ch] space-y-1">
             <div className="flex items-center gap-2">
-              <Scale className="h-5 w-5 text-indigo-500" />
-              <h1 className="text-lg font-semibold tracking-tight text-slate-900 dark:text-white">
-                Evaluation &amp; Token Cost Dashboard
+              <Scale className="h-4 w-4 text-[var(--accent-primary)]" />
+              <h1 className="text-xl font-semibold tracking-tight text-[var(--ink-primary)]">
+                Plan Verification &amp; Token Costs
               </h1>
             </div>
-            <p className="text-xs text-slate-600 dark:text-slate-400">
-              Deterministic Evidence / Reasoning / Decision invariant pass rates, verifier retry
-              histogram, cross-provider LLM-as-a-Judge verdicts, and per-model usage from{" "}
-              <code className="font-mono">usage_log.jsonl</code> &amp;{" "}
-              <code className="font-mono">GET /api/v1/health</code>.
+            <p className="text-xs leading-relaxed text-[var(--ink-secondary)]">
+              Audit saved allocation plans against deterministic cutoff, pooled-math, and cap rules,
+              or run an independent cross-provider LLM judge across completed traces.
             </p>
           </div>
 
@@ -284,22 +276,22 @@ export default function EvaluateDashboardPage() {
               type="button"
               onClick={() => void loadDashboard({ runLlmJudge: false })}
               disabled={loading || runningJudge}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 transition hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200 dark:hover:bg-slate-800"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-2 text-xs font-medium text-[var(--ink-primary)] transition-colors hover:bg-[var(--bg-subtle)] disabled:opacity-50"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-              Refresh Deterministic
+              Refresh Audit
             </button>
 
             <button
               type="button"
               onClick={() => void loadDashboard({ runLlmJudge: true })}
               disabled={loading || runningJudge || (summary?.total_cases ?? 0) === 0}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-primary)] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-primary-hover)] disabled:cursor-not-allowed disabled:opacity-50"
             >
               {runningJudge ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
               ) : (
-                <Play className="h-3.5 w-3.5" />
+                <Play className="h-3.5 w-3.5 fill-current" />
               )}
               {runningJudge ? "Running LLM Judge…" : "Run LLM Judge Audit"}
             </button>
@@ -307,15 +299,15 @@ export default function EvaluateDashboardPage() {
         </div>
 
         {/* Cross-Provider Judge Options */}
-        <div className="mt-4 grid grid-cols-1 gap-3 border-t border-slate-200 pt-4 sm:grid-cols-4 dark:border-slate-800">
+        <div className="grid grid-cols-1 gap-3 border-t border-[var(--border-hairline)] bg-[var(--bg-subtle)]/50 p-4 sm:grid-cols-4">
           <label className="block text-xs">
-            <span className="mb-1 block font-medium text-slate-600 dark:text-slate-400">
+            <span className="mb-1 block font-medium text-[var(--ink-secondary)]">
               Judge Provider
             </span>
             <select
               value={evalProvider}
               onChange={(e) => setEvalProvider(e.target.value as JudgeProviderChoice)}
-              className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+              className="w-full rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs text-[var(--ink-primary)]"
             >
               <option value="default">
                 Server Default ({health?.models.eval_provider ?? "gemini"})
@@ -326,23 +318,23 @@ export default function EvaluateDashboardPage() {
           </label>
 
           <label className="block text-xs sm:col-span-2">
-            <span className="mb-1 block font-medium text-slate-600 dark:text-slate-400">
-              Optional Judge Model Override
+            <span className="mb-1 block font-medium text-[var(--ink-secondary)]">
+              Judge Model Override (optional)
             </span>
             <input
               type="text"
               value={evalModel}
               onChange={(e) => setEvalModel(e.target.value)}
               placeholder={
-                health?.models.eval_models.join(", ") || "e.g., gemini-2.5-flash or gpt-4o-mini"
+                health?.models.eval_models.join(", ") || "e.g. gemini-2.5-flash or gpt-4o-mini"
               }
-              className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 placeholder:text-slate-400 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+              className="w-full rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 py-1.5 font-mono text-xs text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)]"
             />
           </label>
 
           <label className="block text-xs">
-            <span className="mb-1 block font-medium text-slate-600 dark:text-slate-400">
-              Trace Cap (limit)
+            <span className="mb-1 block font-medium text-[var(--ink-secondary)]">
+              Max Traces to Audit
             </span>
             <input
               type="number"
@@ -350,24 +342,26 @@ export default function EvaluateDashboardPage() {
               max={500}
               value={limitInput}
               onChange={(e) => setLimitInput(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+              className="w-full rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 py-1.5 font-mono text-xs text-[var(--ink-primary)] tabular-nums"
             />
           </label>
         </div>
 
         {evaluation && (
-          <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
-            <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 font-mono dark:bg-slate-800">
-              <Cpu className="h-3 w-3 text-indigo-500" />
+          <div className="flex flex-wrap items-center gap-3 border-t border-[var(--border-hairline)] px-4 py-2.5 text-[11px] text-[var(--ink-muted)]">
+            <span className="inline-flex items-center gap-1 font-mono">
+              <Cpu className="h-3 w-3" />
               Agent: {evaluation.agent_provider}
             </span>
-            <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2.5 py-0.5 font-mono dark:bg-slate-800">
-              <Sparkles className="h-3 w-3 text-emerald-500" />
-              Eval Judge: {evaluation.eval_provider} (
+            <span>·</span>
+            <span className="inline-flex items-center gap-1 font-mono">
+              <Sparkles className="h-3 w-3" />
+              Judge: {evaluation.eval_provider} (
               {(evaluation.eval_models ?? []).join(", ") || "default"})
             </span>
+            <span>·</span>
             <span className="font-mono">
-              Evaluated: {new Date(evaluation.evaluated_at).toLocaleString()}
+              Audited: {new Date(evaluation.evaluated_at).toLocaleString()}
             </span>
           </div>
         )}
@@ -376,9 +370,9 @@ export default function EvaluateDashboardPage() {
       {errorMessage && (
         <div
           role="alert"
-          className="flex items-start gap-2.5 rounded-2xl border border-rose-300 bg-rose-50 p-4 text-xs text-rose-900 dark:border-rose-500/40 dark:bg-rose-950/40 dark:text-rose-200"
+          className="flex items-start gap-2.5 rounded-xl border border-[var(--state-fail-border)] bg-[var(--state-fail-bg)] p-4 text-xs text-[var(--state-fail-fg)]"
         >
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" />
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
           <div>
             <p className="font-semibold">Evaluation Request Failed</p>
             <p className="mt-0.5 opacity-90">{errorMessage}</p>
@@ -389,248 +383,285 @@ export default function EvaluateDashboardPage() {
       {evaluation?.judge_error && (
         <div
           role="status"
-          className="flex items-start gap-2.5 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950 dark:border-amber-500/40 dark:bg-amber-950/40 dark:text-amber-200"
+          className="flex items-start gap-2.5 rounded-xl border border-[var(--state-warn-border)] bg-[var(--state-warn-bg)] p-4 text-xs text-[var(--state-warn-fg)]"
         >
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
           <div>
             <p className="font-semibold">
-              LLM-as-a-Judge Fallback (Deterministic Results Preserved)
+              LLM Judge Unavailable (Deterministic Results Preserved)
             </p>
             <p className="mt-0.5 opacity-90">{evaluation.judge_error}</p>
           </div>
         </div>
       )}
 
-      {/* KPI Summary Cards */}
-      <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-slate-900/80">
-          <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-            <span>Traces Audited</span>
-            <Database className="h-4 w-4 text-indigo-500" />
-          </div>
-          <p className="mt-2 font-mono text-2xl font-bold text-slate-900 dark:text-white">
-            {summary ? summary.total_cases : "—"}
+      {/* Ledger Summary Scorecard (no decorative progress bars) */}
+      <section
+        aria-label="Evaluation summary scorecard"
+        className="grid grid-cols-1 divide-y divide-[var(--border-hairline)] overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] sm:grid-cols-2 lg:grid-cols-5 lg:divide-x lg:divide-y-0"
+      >
+        <div className="px-4 py-3.5">
+          <span className="text-[11px] font-medium text-[var(--ink-muted)]">Traces Audited</span>
+          <p className="mt-1 font-mono text-lg font-semibold tabular-nums text-[var(--ink-primary)]">
+            {summary ? formatNumber(summary.total_cases) : "—"}
           </p>
-          <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+          <p className="mt-0.5 text-[11px] text-[var(--ink-muted)]">
             {summary
-              ? `${summary.pass_count} PASS · ${summary.pass_with_warnings_count} WARN · ${summary.fail_count} FAIL`
-              : "Loading traces…"}
+              ? `${summary.pass_count} Pass · ${summary.pass_with_warnings_count} Warn · ${summary.fail_count} Fail`
+              : "Loading…"}
           </p>
         </div>
 
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-slate-900/80">
-          <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-            <span>Evidence Rate</span>
-            <ShieldCheck className="h-4 w-4 text-emerald-500" />
-          </div>
-          <p className="mt-2 font-mono text-2xl font-bold text-slate-900 dark:text-white">
+        <div className="px-4 py-3.5">
+          <span className="text-[11px] font-medium text-[var(--ink-muted)]">
+            Evidence Compliance
+          </span>
+          <p className="mt-1 font-mono text-lg font-semibold tabular-nums text-[var(--state-pass-fg)]">
             {summary ? pctLabel(summary.evidence_pass_count, summary.total_cases) : "—"}
           </p>
-          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
-            <div
-              className="h-full rounded-full bg-emerald-500 transition-all"
-              style={{
-                width: `${summary ? pctWidth(summary.evidence_pass_count, summary.total_cases) : 0}%`,
-              }}
-            />
-          </div>
-          <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+          <p className="mt-0.5 text-[11px] text-[var(--ink-muted)]">
             {summary
               ? `${summary.evidence_pass_count}/${summary.total_cases} cutoff & citations`
               : ""}
           </p>
         </div>
 
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-slate-900/80">
-          <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-            <span>Reasoning Rate</span>
-            <Activity className="h-4 w-4 text-sky-500" />
-          </div>
-          <p className="mt-2 font-mono text-2xl font-bold text-slate-900 dark:text-white">
+        <div className="px-4 py-3.5">
+          <span className="text-[11px] font-medium text-[var(--ink-muted)]">
+            Math &amp; A/B Accuracy
+          </span>
+          <p className="mt-1 font-mono text-lg font-semibold tabular-nums text-[var(--ink-primary)]">
             {summary ? pctLabel(summary.reasoning_pass_count, summary.total_cases) : "—"}
           </p>
-          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
-            <div
-              className="h-full rounded-full bg-sky-500 transition-all"
-              style={{
-                width: `${summary ? pctWidth(summary.reasoning_pass_count, summary.total_cases) : 0}%`,
-              }}
-            />
-          </div>
-          <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+          <p className="mt-0.5 text-[11px] text-[var(--ink-muted)]">
             {summary
-              ? `${summary.reasoning_pass_count}/${summary.total_cases} pooled math & A/B`
+              ? `${summary.reasoning_pass_count}/${summary.total_cases} pooled math`
               : ""}
           </p>
         </div>
 
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-slate-900/80">
-          <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-            <span>Decision Rate</span>
-            <ShieldAlert className="h-4 w-4 text-indigo-500" />
-          </div>
-          <p className="mt-2 font-mono text-2xl font-bold text-slate-900 dark:text-white">
+        <div className="px-4 py-3.5">
+          <span className="text-[11px] font-medium text-[var(--ink-muted)]">
+            Guardrail Decisions
+          </span>
+          <p className="mt-1 font-mono text-lg font-semibold tabular-nums text-[var(--ink-primary)]">
             {summary ? pctLabel(summary.decision_pass_count, summary.total_cases) : "—"}
           </p>
-          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
-            <div
-              className="h-full rounded-full bg-indigo-500 transition-all"
-              style={{
-                width: `${summary ? pctWidth(summary.decision_pass_count, summary.total_cases) : 0}%`,
-              }}
-            />
-          </div>
-          <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+          <p className="mt-0.5 text-[11px] text-[var(--ink-muted)]">
             {summary
-              ? `${summary.decision_pass_count}/${summary.total_cases} caps & guardrails`
+              ? `${summary.decision_pass_count}/${summary.total_cases} caps & limits`
               : ""}
           </p>
         </div>
 
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-slate-900/80">
-          <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-            <span>Logged Token Spend</span>
-            <Coins className="h-4 w-4 text-amber-500" />
-          </div>
-          <p className="mt-2 font-mono text-2xl font-bold text-slate-900 dark:text-white">
-            {cache ? formatUsd(cache.usage_estimated_cost_usd) : "—"}
+        <div className="px-4 py-3.5">
+          <span className="text-[11px] font-medium text-[var(--ink-muted)]">
+            Logged Token Spend
+          </span>
+          <p className="mt-1 font-mono text-lg font-semibold tabular-nums text-[var(--ink-primary)]">
+            {cache ? formatUsd(cache.usage_estimated_cost_usd, { precision: "cost" }) : "—"}
           </p>
-          <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+          <p className="mt-0.5 text-[11px] text-[var(--ink-muted)] tabular-nums">
             {cache
               ? `${formatNumber(cache.usage_total_tokens)} tokens · ${cache.usage_cache_hits_count ?? 0} cache hits`
-              : "Reading health stats…"}
+              : "Loading usage…"}
           </p>
         </div>
       </section>
 
       {/* Empty Traces Callout */}
       {!loading && summary && summary.total_cases === 0 && (
-        <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-6 text-center dark:border-slate-700 dark:bg-slate-900/60">
-          <p className="text-sm font-semibold text-slate-900 dark:text-white">
+        <div className="rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)] p-8 text-center">
+          <p className="text-sm font-semibold text-[var(--ink-primary)]">
             No completed agent traces found yet
           </p>
-          <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
-            Run a campaign case in the workbench (or run <code className="font-mono">main.py</code>)
-            to generate persisted traces and token usage telemetry.
+          <p className="mx-auto mt-1 max-w-md text-xs leading-relaxed text-[var(--ink-secondary)]">
+            Run a campaign case in the workbench to generate audited plans and token telemetry.
           </p>
           <Link
             href="/"
-            className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-indigo-700"
+            className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-primary)] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-primary-hover)]"
           >
-            Browse Campaigns &amp; Cases
-            <ArrowUpRight className="h-3.5 w-3.5" />
+            Browse Campaign Cases
+            <ArrowRight className="h-3.5 w-3.5" />
           </Link>
         </div>
       )}
 
-      {/* Charts Section: Retry Histogram + LLM Judge + Per-Model Token Breakdown */}
-      <section className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        {/* Verifier Retry Histogram */}
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900/80">
-          <div className="mb-3 flex items-center justify-between">
+      {/* Retry Breakdown + LLM Judge */}
+      <section className="grid grid-cols-1 divide-y divide-[var(--border-hairline)] overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] lg:grid-cols-2 lg:divide-x lg:divide-y-0">
+        {/* Verifier Retry Distribution */}
+        <div className="p-5">
+          <div className="mb-3 flex items-start justify-between gap-2">
             <div>
-              <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
-                Verifier Retry Histogram
+              <h2 className="text-sm font-semibold text-[var(--ink-primary)]">
+                Verifier Retry Distribution
               </h2>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Distribution of deterministic verifier repair cycles per trace
+              <p className="text-[11px] text-[var(--ink-muted)]">
+                Self-repair cycles needed before passing all checks
               </p>
             </div>
-            <span className="rounded-lg bg-slate-100 px-2 py-1 font-mono text-[11px] text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+            <span className="shrink-0 rounded bg-[var(--bg-subtle)] px-2 py-0.5 font-mono text-[11px] whitespace-nowrap text-[var(--ink-secondary)] tabular-nums">
               {summary?.total_cases ?? 0} traces
             </span>
           </div>
 
-          <div className="h-60 w-full">
-            {mounted ? (
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart
-                  data={retryHistogramData}
-                  margin={{ top: 10, right: 16, left: -12, bottom: 5 }}
-                >
-                  <CartesianGrid strokeDasharray="3 3" stroke="#334155" opacity={0.2} />
-                  <XAxis dataKey="retries" tick={{ fontSize: 11 }} />
-                  <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
-                  <Tooltip />
-                  <Bar dataKey="count" name="Cases" fill="#6366f1" radius={[6, 6, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
-            ) : (
-              <div className="h-full animate-pulse rounded-xl bg-slate-100 dark:bg-slate-800" />
-            )}
-          </div>
+          {retryHistogramData.length <= 1 ? (
+            <div className="flex flex-col justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/40 px-4 py-6 text-xs">
+              {retryHistogramData.length === 1 ? (
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-medium text-[var(--ink-primary)]">
+                    All {retryHistogramData[0].count} audited traces cleared in{" "}
+                    <span className="font-mono">{retryHistogramData[0].retries}</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1 rounded-full border border-[var(--state-pass-border)] bg-[var(--state-pass-bg)] px-2.5 py-0.5 font-mono text-[11px] font-medium text-[var(--state-pass-fg)] tabular-nums">
+                    <CheckCircle2 className="h-3 w-3" />
+                    100%
+                  </span>
+                </div>
+              ) : (
+                <p className="text-center text-[var(--ink-muted)]">No trace retry data yet.</p>
+              )}
+            </div>
+          ) : (
+            <div className="h-48 w-full">
+              {mounted ? (
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart
+                    data={retryHistogramData}
+                    margin={{ top: 10, right: 16, left: -12, bottom: 5 }}
+                  >
+                    <CartesianGrid strokeDasharray="3 3" stroke="#E5E5E0" />
+                    <XAxis
+                      dataKey="retries"
+                      tick={{ fontSize: 11, fill: "#68707D" }}
+                      axisLine={{ stroke: "#E5E5E0" }}
+                      tickLine={{ stroke: "#E5E5E0" }}
+                    />
+                    <YAxis
+                      allowDecimals={false}
+                      tick={{ fontSize: 11, fill: "#68707D" }}
+                      axisLine={{ stroke: "#E5E5E0" }}
+                      tickLine={{ stroke: "#E5E5E0" }}
+                    />
+                    <Tooltip contentStyle={LIGHT_TOOLTIP_STYLE} />
+                    <Bar
+                      dataKey="count"
+                      name="Cases"
+                      fill="#1D4ED8"
+                      barSize={44}
+                      isAnimationActive={false}
+                      radius={[4, 4, 0, 0]}
+                    />
+                  </BarChart>
+                </ResponsiveContainer>
+              ) : (
+                <div className="h-full animate-pulse rounded-lg bg-[var(--bg-subtle)]" />
+              )}
+            </div>
+          )}
         </div>
 
         {/* LLM-Judge Verdict Breakdown */}
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900/80">
-          <div className="mb-3 flex items-center justify-between">
+        <div className="p-5">
+          <div className="mb-3 flex items-start justify-between gap-2">
             <div>
-              <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
-                LLM-as-a-Judge Breakdown
+              <h2 className="text-sm font-semibold text-[var(--ink-primary)]">
+                Qualitative LLM Judge Breakdown
               </h2>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Cross-provider qualitative audit (reasoning, creative grounding, test feasibility)
+              <p className="text-[11px] text-[var(--ink-muted)]">
+                Cross-provider audit of rationale, creative grounding, and A/B design
               </p>
             </div>
             {evaluation?.run_llm_judge ? (
-              <span className="rounded-lg bg-emerald-50 px-2 py-1 font-mono text-[11px] text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
-                {evaluation.judge_usage.calls_count} judge calls ·{" "}
-                {formatUsd(evaluation.judge_usage.estimated_cost_usd)}
+              <span className="shrink-0 rounded bg-[var(--state-pass-bg)] px-2 py-0.5 font-mono text-[11px] whitespace-nowrap text-[var(--state-pass-fg)] tabular-nums">
+                {evaluation.judge_usage.calls_count} calls ·{" "}
+                {formatUsd(evaluation.judge_usage.estimated_cost_usd, { precision: "cost" })}
               </span>
             ) : (
-              <span className="rounded-lg bg-slate-100 px-2 py-1 text-[11px] text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+              <span className="shrink-0 rounded bg-[var(--bg-subtle)] px-2 py-0.5 text-[11px] whitespace-nowrap text-[var(--ink-secondary)]">
                 Deterministic Only
               </span>
             )}
           </div>
 
-          <div className="h-60 w-full">
-            {mounted ? (
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart
-                  data={judgeBreakdownData}
-                  margin={{ top: 10, right: 16, left: -12, bottom: 5 }}
-                >
-                  <CartesianGrid strokeDasharray="3 3" stroke="#334155" opacity={0.2} />
-                  <XAxis dataKey="label" tick={{ fontSize: 11 }} />
-                  <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
-                  <Tooltip />
-                  <Bar dataKey="count" name="Cases" radius={[6, 6, 0, 0]}>
-                    {judgeBreakdownData.map((entry) => (
-                      <Cell key={entry.label} fill={entry.color} />
-                    ))}
-                  </Bar>
-                </BarChart>
-              </ResponsiveContainer>
-            ) : (
-              <div className="h-full animate-pulse rounded-xl bg-slate-100 dark:bg-slate-800" />
-            )}
-          </div>
+          {!hasJudgeScores ? (
+            <div className="flex items-center gap-3 rounded-lg border border-dashed border-[var(--border-strong)] bg-[var(--bg-subtle)]/40 px-4 py-5 text-xs">
+              <Sparkles className="h-4 w-4 shrink-0 text-[var(--accent-primary)]" />
+              <div className="space-y-0.5">
+                <p className="font-semibold text-[var(--ink-primary)]">
+                  LLM Judge has not been run for this batch
+                </p>
+                <p className="text-[11px] leading-relaxed text-[var(--ink-secondary)]">
+                  Click <strong>Run LLM Judge Audit</strong> above to score rationale clarity and
+                  creative grounding.
+                </p>
+              </div>
+            </div>
+          ) : (
+            <div className="h-48 w-full">
+              {mounted ? (
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart
+                    data={judgeBreakdownData}
+                    margin={{ top: 10, right: 16, left: -12, bottom: 5 }}
+                  >
+                    <CartesianGrid strokeDasharray="3 3" stroke="#E5E5E0" />
+                    <XAxis
+                      dataKey="label"
+                      tick={{ fontSize: 11, fill: "#68707D" }}
+                      axisLine={{ stroke: "#E5E5E0" }}
+                      tickLine={{ stroke: "#E5E5E0" }}
+                    />
+                    <YAxis
+                      allowDecimals={false}
+                      tick={{ fontSize: 11, fill: "#68707D" }}
+                      axisLine={{ stroke: "#E5E5E0" }}
+                      tickLine={{ stroke: "#E5E5E0" }}
+                    />
+                    <Tooltip contentStyle={LIGHT_TOOLTIP_STYLE} />
+                    <Bar
+                      dataKey="count"
+                      name="Cases"
+                      barSize={44}
+                      isAnimationActive={false}
+                      radius={[4, 4, 0, 0]}
+                    >
+                      {judgeBreakdownData.map((entry) => (
+                        <Cell key={entry.label} fill={entry.color} />
+                      ))}
+                    </Bar>
+                  </BarChart>
+                </ResponsiveContainer>
+              ) : (
+                <div className="h-full animate-pulse rounded-lg bg-[var(--bg-subtle)]" />
+              )}
+            </div>
+          )}
         </div>
       </section>
 
-      {/* Per-Model Token & Cost Breakdown (usage_log.jsonl via /api/v1/health) */}
-      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900/80">
+      {/* Per-Model Token & Cost Breakdown */}
+      <section className="overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5">
         <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
-              Per-Model Token &amp; Cost Breakdown
+            <h2 className="text-sm font-semibold text-[var(--ink-primary)]">
+              Per-Model Token &amp; Cost Usage
             </h2>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              Aggregated from <code className="font-mono">usage_log.jsonl</code> via{" "}
-              <code className="font-mono">GET /api/v1/health</code> ({cache?.usage_events_count ?? 0}{" "}
-              events · {cache?.creative_cache_entries ?? 0} cached media items)
+            <p className="text-[11px] text-[var(--ink-muted)]">
+              {cache?.usage_events_count ?? 0} logged model events ·{" "}
+              {cache?.creative_cache_entries ?? 0} cached media analyses
             </p>
           </div>
           {cache && (
-            <div className="flex flex-wrap gap-2 font-mono text-[11px]">
-              <span className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 dark:border-slate-800 dark:bg-slate-950">
+            <div className="flex flex-wrap gap-2 font-mono text-[11px] tabular-nums">
+              <span className="rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-2.5 py-1">
                 Input: {formatNumber(cache.usage_input_tokens ?? 0)}
               </span>
-              <span className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 dark:border-slate-800 dark:bg-slate-950">
+              <span className="rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-2.5 py-1">
                 Output: {formatNumber(cache.usage_output_tokens ?? 0)}
               </span>
-              <span className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 dark:border-slate-800 dark:bg-slate-950">
+              <span className="rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-2.5 py-1">
                 Cached: {formatNumber(cache.usage_cached_tokens ?? 0)}
               </span>
             </div>
@@ -638,80 +669,135 @@ export default function EvaluateDashboardPage() {
         </div>
 
         {modelChartData.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-slate-200 p-6 text-center text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
-            No live LLM token events recorded in <code className="font-mono">usage_log.jsonl</code>{" "}
-            yet. Run an agent case or media upload with an API key configured to populate per-model
-            charts.
+          <div className="rounded-lg border border-dashed border-[var(--border-strong)] bg-[var(--bg-subtle)]/40 p-6 text-center text-xs text-[var(--ink-secondary)]">
+            No live LLM token usage logged yet. Run a case or media upload with an API key
+            configured to populate per-model charts.
           </div>
         ) : (
-          <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
-            <div className="h-64 w-full">
+          <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
+            <div className="h-60 w-full xl:col-span-5">
               {mounted ? (
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart
                     data={modelChartData}
                     margin={{ top: 10, right: 16, left: 4, bottom: 5 }}
                   >
-                    <CartesianGrid strokeDasharray="3 3" stroke="#334155" opacity={0.2} />
-                    <XAxis dataKey="model" tick={{ fontSize: 11 }} />
-                    <YAxis tick={{ fontSize: 11 }} />
-                    <Tooltip />
+                    <CartesianGrid strokeDasharray="3 3" stroke="#E5E5E0" />
+                    <XAxis
+                      dataKey="model"
+                      tick={{ fontSize: 11, fill: "#68707D" }}
+                      axisLine={{ stroke: "#E5E5E0" }}
+                      tickLine={{ stroke: "#E5E5E0" }}
+                    />
+                    <YAxis
+                      width={48}
+                      tickFormatter={(v: number) =>
+                        v >= 1_000_000
+                          ? `${(v / 1_000_000).toFixed(1)}M`
+                          : v >= 1_000
+                            ? `${Math.round(v / 1_000)}k`
+                            : String(v)
+                      }
+                      tick={{ fontSize: 11, fill: "#68707D" }}
+                      axisLine={{ stroke: "#E5E5E0" }}
+                      tickLine={{ stroke: "#E5E5E0" }}
+                    />
+                    <Tooltip contentStyle={LIGHT_TOOLTIP_STYLE} />
                     <Legend wrapperStyle={{ fontSize: "11px" }} />
                     <Bar
                       dataKey="inputTokens"
                       name="Input Tokens"
                       stackId="tokens"
-                      fill="#6366f1"
+                      fill="#1D4ED8"
+                      isAnimationActive={false}
                       radius={[0, 0, 0, 0]}
                     />
                     <Bar
                       dataKey="outputTokens"
                       name="Output Tokens"
                       stackId="tokens"
-                      fill="#10b981"
-                      radius={[6, 6, 0, 0]}
+                      fill="#0F766E"
+                      isAnimationActive={false}
+                      radius={[4, 4, 0, 0]}
                     />
                   </BarChart>
                 </ResponsiveContainer>
               ) : (
-                <div className="h-full animate-pulse rounded-xl bg-slate-100 dark:bg-slate-800" />
+                <div className="h-full animate-pulse rounded-lg bg-[var(--bg-subtle)]" />
               )}
             </div>
 
-            <div className="overflow-x-auto">
+            {/* Mobile Stacked Model Cost Rows (< 768px) */}
+            <div className="divide-y divide-[var(--border-hairline)] rounded-lg border border-[var(--border-hairline)] md:hidden">
+              {usageByModel.map((row) => (
+                <div key={row.model} className="space-y-2 p-3.5 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono font-semibold text-[var(--ink-primary)]">
+                      {row.model}
+                    </span>
+                    <span className="font-mono font-semibold tabular-nums text-[var(--state-pass-fg)]">
+                      {formatUsd(row.estimated_cost_usd, { precision: "cost" })}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2 text-[11px] text-[var(--ink-secondary)] tabular-nums">
+                    <div>
+                      <span className="block text-[var(--ink-muted)]">Calls</span>
+                      <span className="font-mono text-[var(--ink-primary)]">{row.calls}</span>
+                    </div>
+                    <div>
+                      <span className="block text-[var(--ink-muted)]">Input</span>
+                      <span className="font-mono text-[var(--ink-primary)]">
+                        {formatNumber(row.input_tokens)}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="block text-[var(--ink-muted)]">Output</span>
+                      <span className="font-mono text-[var(--ink-primary)]">
+                        {formatNumber(row.output_tokens)}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* Desktop Model Cost Table (>= 768px) */}
+            <div className="hidden overflow-x-auto md:block xl:col-span-7">
               <table className="w-full border-collapse text-left text-xs">
                 <thead>
-                  <tr className="border-b border-slate-200 text-[11px] uppercase tracking-wider text-slate-500 dark:border-slate-800 dark:text-slate-400">
-                    <th className="py-2 pr-3">Model</th>
-                    <th className="py-2 pr-3">Provider</th>
-                    <th className="py-2 pr-3 text-right">Calls</th>
-                    <th className="py-2 pr-3 text-right">Input</th>
-                    <th className="py-2 pr-3 text-right">Output</th>
-                    <th className="py-2 pr-3 text-right">Total</th>
-                    <th className="py-2 text-right">Est. Cost</th>
+                  <tr className="border-b border-[var(--border-hairline)] text-[11px] font-medium tracking-wide text-[var(--ink-muted)] uppercase">
+                    <th className="py-2 pr-2.5">Model</th>
+                    <th className="py-2 pr-2.5">Provider</th>
+                    <th className="py-2 pr-2.5 text-right">Calls</th>
+                    <th className="py-2 pr-2.5 text-right">Input</th>
+                    <th className="py-2 pr-2.5 text-right">Output</th>
+                    <th className="py-2 pr-2.5 text-right">Total</th>
+                    <th className="py-2 text-right whitespace-nowrap">Est. Cost</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
+                <tbody className="divide-y divide-[var(--border-hairline)]">
                   {usageByModel.map((row) => (
                     <tr key={row.model}>
-                      <td className="py-2 pr-3 font-mono font-medium text-slate-900 dark:text-white">
+                      <td className="py-2.5 pr-2.5 font-mono font-medium whitespace-nowrap text-[var(--ink-primary)]">
                         {row.model}
                       </td>
-                      <td className="py-2 pr-3 capitalize text-slate-600 dark:text-slate-400">
+                      <td className="py-2.5 pr-2.5 capitalize text-[var(--ink-secondary)]">
                         {row.provider}
                       </td>
-                      <td className="py-2 pr-3 text-right font-mono">{row.calls}</td>
-                      <td className="py-2 pr-3 text-right font-mono">
+                      <td className="py-2.5 pr-2.5 text-right font-mono tabular-nums">
+                        {row.calls}
+                      </td>
+                      <td className="py-2.5 pr-2.5 text-right font-mono tabular-nums">
                         {formatNumber(row.input_tokens)}
                       </td>
-                      <td className="py-2 pr-3 text-right font-mono">
+                      <td className="py-2.5 pr-2.5 text-right font-mono tabular-nums">
                         {formatNumber(row.output_tokens)}
                       </td>
-                      <td className="py-2 pr-3 text-right font-mono font-semibold">
+                      <td className="py-2.5 pr-2.5 text-right font-mono font-semibold tabular-nums">
                         {formatNumber(row.total_tokens)}
                       </td>
-                      <td className="py-2 text-right font-mono text-emerald-700 dark:text-emerald-300">
-                        {formatUsd(row.estimated_cost_usd)}
+                      <td className="py-2.5 text-right font-mono font-semibold whitespace-nowrap tabular-nums text-[var(--state-pass-fg)]">
+                        {formatUsd(row.estimated_cost_usd, { precision: "cost" })}
                       </td>
                     </tr>
                   ))}
@@ -722,33 +808,41 @@ export default function EvaluateDashboardPage() {
         )}
       </section>
 
-      {/* Case-Level Verdicts Table */}
-      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900/80">
-        <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      {/* Case-Level Verdicts */}
+      <section className="overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
+        <div className="flex flex-col gap-3 border-b border-[var(--border-hairline)] bg-[var(--bg-subtle)]/50 p-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
+            <h2 className="text-sm font-semibold text-[var(--ink-primary)]">
               Per-Case Evaluation Verdicts
             </h2>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              Showing {filteredVerdicts.length} of {evaluation?.verdicts?.length ?? 0} audited traces
+            <p className="text-[11px] text-[var(--ink-muted)] tabular-nums">
+              Showing {filteredVerdicts.length} of {evaluation?.verdicts?.length ?? 0} audited
+              traces
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 p-1 dark:border-slate-800 dark:bg-slate-950">
-              <Filter className="ml-1.5 h-3.5 w-3.5 text-slate-400" />
-              {(["ALL", "PASS", "PASS_WITH_WARNINGS", "FAIL"] as const).map((tab) => (
+            <div className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-0.5">
+              <Filter className="ml-1.5 h-3.5 w-3.5 text-[var(--ink-muted)]" />
+              {(
+                [
+                  { id: "ALL", label: "All" },
+                  { id: "PASS", label: "Pass" },
+                  { id: "PASS_WITH_WARNINGS", label: "Warnings" },
+                  { id: "FAIL", label: "Fail" },
+                ] as const
+              ).map((tab) => (
                 <button
-                  key={tab}
+                  key={tab.id}
                   type="button"
-                  onClick={() => setVerdictFilter(tab)}
-                  className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition ${
-                    verdictFilter === tab
-                      ? "bg-white text-slate-900 shadow-2xs dark:bg-slate-800 dark:text-white"
-                      : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+                  onClick={() => setVerdictFilter(tab.id)}
+                  className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                    verdictFilter === tab.id
+                      ? "bg-[var(--accent-primary)] text-white"
+                      : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
                   }`}
                 >
-                  {tab === "PASS_WITH_WARNINGS" ? "WARN" : tab}
+                  {tab.label}
                 </button>
               ))}
             </div>
@@ -757,82 +851,146 @@ export default function EvaluateDashboardPage() {
               type="search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Filter case_id or note…"
-              className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+              placeholder="Filter case ID or note…"
+              aria-label="Filter case verdicts"
+              className="rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)]"
             />
           </div>
         </div>
 
         {filteredVerdicts.length === 0 ? (
-          <p className="py-6 text-center text-xs text-slate-500 dark:text-slate-400">
+          <p className="py-10 text-center text-xs text-[var(--ink-muted)]">
             No matching case verdicts.
           </p>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-left text-xs">
-              <thead>
-                <tr className="border-b border-slate-200 text-[11px] uppercase tracking-wider text-slate-500 dark:border-slate-800 dark:text-slate-400">
-                  <th className="py-2.5 pr-3">Case</th>
-                  <th className="py-2.5 pr-3">Verdict</th>
-                  <th className="py-2.5 pr-3">Deterministic Checks</th>
-                  <th className="py-2.5 pr-3 text-right">Retries</th>
-                  <th className="py-2.5 pr-3">Judge</th>
-                  <th className="py-2.5">Note</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
-                {filteredVerdicts.map((v) => (
-                  <tr key={v.case_id} className="align-top">
-                    <td className="py-3 pr-3">
+          <>
+            {/* Mobile Stacked Verdict Rows (< 768px) */}
+            <div className="divide-y divide-[var(--border-hairline)] md:hidden">
+              {filteredVerdicts.map((v) => (
+                <div key={v.case_id} className="space-y-2.5 p-4 text-xs">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
                       <Link
                         href={`/cases/${encodeURIComponent(v.case_id)}`}
-                        className="inline-flex items-center gap-1 font-mono font-semibold text-indigo-600 hover:underline dark:text-indigo-400"
+                        className="inline-flex items-center gap-1 font-mono font-semibold text-[var(--accent-primary)] hover:underline"
                       >
                         {v.case_id}
-                        <ArrowUpRight className="h-3 w-3" />
+                        <ArrowRight className="h-3 w-3" />
                       </Link>
-                      <span className="block font-mono text-[10px] text-slate-500">
+                      <span className="block font-mono text-[10px] text-[var(--ink-muted)]">
                         {v.campaign_id}
                       </span>
-                    </td>
-                    <td className="py-3 pr-3">
-                      <VerdictPill verdict={v.final_verdict} />
-                    </td>
-                    <td className="py-3 pr-3">
-                      <div className="flex flex-wrap gap-1">
-                        <CheckDot ok={v.evidence_ok} label="Ev" />
-                        <CheckDot ok={v.reasoning_ok} label="Reas" />
-                        <CheckDot ok={v.decision_ok} label="Dec" />
-                      </div>
-                    </td>
-                    <td className="py-3 pr-3 text-right font-mono">{v.retries_used}</td>
-                    <td className="py-3 pr-3">
-                      <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[10px] text-slate-700 dark:bg-slate-800 dark:text-slate-300">
-                        {v.judge ? v.judge.judge_verdict : v.judge_status}
-                      </span>
-                    </td>
-                    <td className="py-3 text-slate-700 dark:text-slate-300">
-                      <p className="max-w-md leading-relaxed">{v.note}</p>
-                      {(v.errors?.length ?? 0) > 0 && (
-                        <ul className="mt-1 list-disc space-y-0.5 pl-4 text-[11px] text-rose-600 dark:text-rose-400">
-                          {(v.errors ?? []).map((err, i) => (
-                            <li key={i}>{err}</li>
-                          ))}
-                        </ul>
-                      )}
-                      {(v.warnings?.length ?? 0) > 0 && (
-                        <ul className="mt-1 list-disc space-y-0.5 pl-4 text-[11px] text-amber-600 dark:text-amber-400">
-                          {(v.warnings ?? []).map((w, i) => (
-                            <li key={i}>{w}</li>
-                          ))}
-                        </ul>
-                      )}
-                    </td>
+                    </div>
+                    <VerdictPill verdict={v.final_verdict} />
+                  </div>
+
+                  <div className="flex flex-wrap gap-1.5">
+                    <CheckPill ok={v.evidence_ok} label="Evidence" />
+                    <CheckPill ok={v.reasoning_ok} label="Math" />
+                    <CheckPill ok={v.decision_ok} label="Decisions" />
+                  </div>
+
+                  <div className="flex items-center justify-between text-[11px] text-[var(--ink-muted)]">
+                    <span className="font-mono tabular-nums">Retries: {v.retries_used}</span>
+                    <span className="rounded bg-[var(--bg-subtle)] px-2 py-0.5 font-mono text-[10px] text-[var(--ink-secondary)]">
+                      Judge: {v.judge ? v.judge.judge_verdict : v.judge_status}
+                    </span>
+                  </div>
+
+                  <p className="text-[11px] leading-relaxed text-[var(--ink-secondary)]">
+                    {v.note}
+                  </p>
+
+                  {(v.errors?.length ?? 0) > 0 && (
+                    <ul className="list-disc space-y-0.5 pl-4 text-[11px] text-[var(--state-fail-fg)]">
+                      {(v.errors ?? []).map((err, i) => (
+                        <li key={i}>{err}</li>
+                      ))}
+                    </ul>
+                  )}
+                  {(v.warnings?.length ?? 0) > 0 && (
+                    <ul className="list-disc space-y-0.5 pl-4 text-[11px] text-[var(--state-warn-fg)]">
+                      {(v.warnings ?? []).map((w, i) => (
+                        <li key={i}>{w}</li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              ))}
+            </div>
+
+            {/* Desktop Verdicts Table (>= 768px) */}
+            <div className="hidden overflow-x-auto md:block">
+              <table className="w-full border-collapse text-left text-xs">
+                <thead>
+                  <tr className="border-b border-[var(--border-hairline)] bg-[var(--bg-subtle)]/40 text-[11px] font-medium tracking-wide text-[var(--ink-muted)] uppercase">
+                    <th className="px-4 py-3">Case</th>
+                    <th className="px-4 py-3">Verdict</th>
+                    <th className="px-4 py-3">Deterministic Rules</th>
+                    <th className="px-4 py-3 text-right">Retries</th>
+                    <th className="px-4 py-3">Judge</th>
+                    <th className="px-4 py-3">Note</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody className="divide-y divide-[var(--border-hairline)]">
+                  {filteredVerdicts.map((v) => (
+                    <tr
+                      key={v.case_id}
+                      className="align-top transition-colors hover:bg-[var(--bg-subtle)]/40"
+                    >
+                      <td className="px-4 py-3.5 whitespace-nowrap">
+                        <Link
+                          href={`/cases/${encodeURIComponent(v.case_id)}`}
+                          className="inline-flex items-center gap-1 font-mono font-semibold text-[var(--accent-primary)] hover:underline"
+                        >
+                          {v.case_id}
+                          <ArrowRight className="h-3 w-3" />
+                        </Link>
+                        <span className="block font-mono text-[10px] text-[var(--ink-muted)]">
+                          {v.campaign_id}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3.5 whitespace-nowrap">
+                        <VerdictPill verdict={v.final_verdict} />
+                      </td>
+                      <td className="px-4 py-3.5">
+                        <div className="flex flex-wrap gap-1.5">
+                          <CheckPill ok={v.evidence_ok} label="Evidence" />
+                          <CheckPill ok={v.reasoning_ok} label="Math" />
+                          <CheckPill ok={v.decision_ok} label="Decisions" />
+                        </div>
+                      </td>
+                      <td className="px-4 py-3.5 text-right font-mono tabular-nums">
+                        {v.retries_used}
+                      </td>
+                      <td className="px-4 py-3.5 whitespace-nowrap">
+                        <span className="rounded bg-[var(--bg-subtle)] px-2 py-0.5 font-mono text-[10px] text-[var(--ink-secondary)]">
+                          {v.judge ? v.judge.judge_verdict : v.judge_status}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3.5 text-[var(--ink-secondary)]">
+                        <p className="max-w-md leading-relaxed">{v.note}</p>
+                        {(v.errors?.length ?? 0) > 0 && (
+                          <ul className="mt-1 list-disc space-y-0.5 pl-4 text-[11px] text-[var(--state-fail-fg)]">
+                            {(v.errors ?? []).map((err, i) => (
+                              <li key={i}>{err}</li>
+                            ))}
+                          </ul>
+                        )}
+                        {(v.warnings?.length ?? 0) > 0 && (
+                          <ul className="mt-1 list-disc space-y-0.5 pl-4 text-[11px] text-[var(--state-warn-fg)]">
+                            {(v.warnings ?? []).map((w, i) => (
+                              <li key={i}>{w}</li>
+                            ))}
+                          </ul>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </section>
     </div>

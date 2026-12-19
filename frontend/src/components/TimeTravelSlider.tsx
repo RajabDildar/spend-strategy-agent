@@ -57,52 +57,14 @@ function dayDiff(startIso: string, endIso: string): number {
   return Math.round((b - a) / MS_PER_DAY);
 }
 
-const CATEGORY_STYLE: Record<
-  MilestoneCategory,
-  { dot: string; badge: string; shortLabel: string }
-> = {
-  delivery: {
-    dot: "bg-sky-500",
-    badge:
-      "border-sky-300/80 bg-sky-50 text-sky-800 dark:border-sky-500/40 dark:bg-sky-950/60 dark:text-sky-300",
-    shortLabel: "Delivery",
-  },
-  outcome: {
-    dot: "bg-emerald-500",
-    badge:
-      "border-emerald-300/80 bg-emerald-50 text-emerald-800 dark:border-emerald-500/40 dark:bg-emerald-950/60 dark:text-emerald-300",
-    shortLabel: "Outcome",
-  },
-  secondary: {
-    dot: "bg-amber-500",
-    badge:
-      "border-amber-300/80 bg-amber-50 text-amber-800 dark:border-amber-500/40 dark:bg-amber-950/60 dark:text-amber-300",
-    shortLabel: "Secondary",
-  },
-  limit: {
-    dot: "bg-purple-500",
-    badge:
-      "border-purple-300/80 bg-purple-50 text-purple-800 dark:border-purple-500/40 dark:bg-purple-950/60 dark:text-purple-300",
-    shortLabel: "Ad Limit",
-  },
-  ab_test: {
-    dot: "bg-cyan-500",
-    badge:
-      "border-cyan-300/80 bg-cyan-50 text-cyan-800 dark:border-cyan-500/40 dark:bg-cyan-950/60 dark:text-cyan-300",
-    shortLabel: "A/B Test",
-  },
-  default_as_of: {
-    dot: "bg-indigo-600",
-    badge:
-      "border-indigo-400 bg-indigo-50 text-indigo-900 dark:border-indigo-400/60 dark:bg-indigo-950/70 dark:text-indigo-200",
-    shortLabel: "Default as_of",
-  },
-  deadline: {
-    dot: "bg-rose-500",
-    badge:
-      "border-rose-300/80 bg-rose-50 text-rose-800 dark:border-rose-500/40 dark:bg-rose-950/60 dark:text-rose-300",
-    shortLabel: "Deadline",
-  },
+const DOT_COLORS: Record<MilestoneCategory, string> = {
+  delivery: "bg-sky-600",
+  outcome: "bg-emerald-600",
+  secondary: "bg-amber-600",
+  limit: "bg-violet-600",
+  ab_test: "bg-teal-600",
+  default_as_of: "bg-[var(--accent-primary)]",
+  deadline: "bg-rose-600",
 };
 
 export function extractTimelineMilestones(
@@ -125,7 +87,7 @@ export function extractTimelineMilestones(
   };
 
   for (const ctx of contexts) {
-    push(ctx.default_as_of, "default_as_of", "Default as_of", "CSV baseline cutoff");
+    push(ctx.default_as_of, "default_as_of", "Default Cutoff", "Request baseline as_of date");
     push(
       ctx.request.decision_deadline,
       "deadline",
@@ -161,16 +123,16 @@ export function extractTimelineMilestones(
           sec.reported_on,
           "secondary",
           sec.numerator === null || sec.numerator === undefined
-            ? "Secondary Pending"
-            : "Secondary Reported",
+            ? "Safety Metric Pending"
+            : "Safety Metric Reported",
           `${sec.report_id} (${sec.metric})`,
         );
         if (sec.settles_on) {
           push(
             sec.settles_on,
             "secondary",
-            "Secondary Settles",
-            `${sec.report_id} window closes`,
+            "Safety Window Closes",
+            `${sec.report_id} settles`,
           );
         }
       }
@@ -180,7 +142,7 @@ export function extractTimelineMilestones(
       push(
         lim.effective_on,
         "limit",
-        "Ad Limit Effective",
+        "Spend Cap Effective",
         `${lim.limit_id} (${lim.ad_id})`,
       );
     }
@@ -289,6 +251,7 @@ export function TimeTravelSlider({
     totalDays,
     Math.max(0, dayDiff(minDate, draftDate)),
   );
+  const progressPct = Math.min(100, Math.max(0, (currentSliderValue / totalDays) * 100));
 
   const commitDateImmediate = (nextDate: string) => {
     if (debounceRef.current !== null) {
@@ -333,35 +296,35 @@ export function TimeTravelSlider({
 
   return (
     <section
-      aria-label="Time travel and execution controls"
-      className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900/80"
+      aria-label="Decision cutoff time-travel and run controls"
+      className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5"
     >
-      <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+      {/* Top Row: Explanation & Exact Date Picker */}
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2">
-            <CalendarClock className="h-4 w-4 text-indigo-500" />
-            <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
-              Temporal Cutoff Time-Travel (<code className="font-mono">as_of</code>)
+            <CalendarClock className="h-4 w-4 text-[var(--accent-primary)]" />
+            <h2 className="text-sm font-semibold text-[var(--ink-primary)]">
+              Decision Cutoff Ruler (<code className="font-mono text-xs">as_of</code>)
             </h2>
             {isOverridden && (
-              <span className="rounded-full border border-indigo-300 bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-800 dark:border-indigo-500/40 dark:bg-indigo-950/60 dark:text-indigo-300">
-                Time-Travel Override Active
+              <span className="rounded-full border border-[var(--accent-border)] bg-[var(--accent-tint)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--accent-primary)]">
+                Simulated Date
               </span>
             )}
             {flippedCount > 0 && (
-              <span className="rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:border-amber-500/40 dark:bg-amber-950/60 dark:text-amber-300">
-                {flippedCount} metric{flippedCount === 1 ? "" : "s"} flipped status
+              <span className="rounded-full border border-[var(--state-warn-border)] bg-[var(--state-warn-bg)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--state-warn-fg)]">
+                {flippedCount} metric{flippedCount === 1 ? "" : "s"} changed state
               </span>
             )}
           </div>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            Slide across delivery, outcome publication, and secondary review settlement dates to
-            inspect metric state transitions before running the spend agent.
+          <p className="max-w-[68ch] text-xs leading-relaxed text-[var(--ink-secondary)]">
+            Evidence reported after <span className="font-mono font-medium text-[var(--ink-primary)]">{draftDate}</span> is excluded. Drag the playhead or click any milestone date to test metric settlement.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          <label className="flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-300">
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="flex items-center gap-2 text-xs font-medium text-[var(--ink-secondary)]">
             <span>Cutoff:</span>
             <input
               type="date"
@@ -369,7 +332,7 @@ export function TimeTravelSlider({
               min={minDate}
               max={maxDate}
               onChange={(e) => commitDateImmediate(e.target.value)}
-              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+              className="rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 py-1 font-mono text-xs text-[var(--ink-primary)] tabular-nums"
             />
           </label>
 
@@ -377,15 +340,15 @@ export function TimeTravelSlider({
             <button
               type="button"
               onClick={() => commitDateImmediate(context.default_as_of)}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200 dark:hover:bg-slate-800"
+              className="inline-flex items-center gap-1 rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 py-1 text-xs font-medium text-[var(--ink-primary)] transition-colors hover:bg-[var(--bg-subtle)]"
             >
-              <RotateCcw className="h-3.5 w-3.5" />
+              <RotateCcw className="h-3 w-3" />
               Reset ({context.default_as_of})
             </button>
           )}
 
           {isContextLoading && (
-            <span className="inline-flex items-center gap-1 text-xs text-indigo-600 dark:text-indigo-400">
+            <span className="inline-flex items-center gap-1 text-xs text-[var(--accent-primary)]">
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
               Updating…
             </span>
@@ -393,26 +356,36 @@ export function TimeTravelSlider({
         </div>
       </div>
 
-      {/* Horizontal Slider + Marker Dots */}
+      {/* Horizontal Cutoff Ruler */}
       <div className="mt-5 space-y-3">
-        <div className="relative pt-2 pb-1">
-          <input
-            type="range"
-            aria-label="as_of date slider"
-            min={0}
-            max={totalDays}
-            step={1}
-            value={currentSliderValue}
-            onChange={(e) => handleRangeChange(e.target.value)}
-            className="h-2 w-full cursor-pointer appearance-none rounded-lg bg-slate-200 accent-indigo-600 dark:bg-slate-800"
-          />
+        <div className="relative pt-1">
+          {/* Two-zone calibrated background track */}
+          <div className="relative flex h-6 items-center">
+            <div className="pointer-events-none absolute inset-x-0 h-1.5 overflow-hidden rounded-full bg-[var(--bg-muted)]">
+              <div
+                className="h-full bg-[var(--accent-primary)] transition-[width] duration-75"
+                style={{ width: `${progressPct}%` }}
+              />
+            </div>
 
-          {/* Milestone markers positioned along slider track */}
-          <div className="relative mt-2 h-4 w-full">
+            <input
+              type="range"
+              aria-label="as_of date slider"
+              min={0}
+              max={totalDays}
+              step={1}
+              value={currentSliderValue}
+              onChange={(e) => handleRangeChange(e.target.value)}
+              className="cutoff-slider relative z-10 w-full cursor-pointer"
+            />
+          </div>
+
+          {/* Milestone Marker Dots */}
+          <div className="relative mt-1 h-4 w-full">
             {Array.from(groupedByDate.entries()).map(([dateStr, items]) => {
               const posPct = (dayDiff(minDate, dateStr) / totalDays) * 100;
               const primary = items[0];
-              const style = CATEGORY_STYLE[primary.category];
+              const dotClass = DOT_COLORS[primary.category];
               const isSelected = dateStr === draftDate;
               return (
                 <button
@@ -420,16 +393,12 @@ export function TimeTravelSlider({
                   type="button"
                   onClick={() => commitDateImmediate(dateStr)}
                   style={{ left: `${Math.min(98, Math.max(2, posPct))}%` }}
-                  title={`${dateStr}: ${items.map((i) => `${i.label} (${i.detail})`).join(" | ")}`}
-                  className="group absolute -translate-x-1/2 focus:outline-none"
+                  title={`${dateStr}: ${items.map((i) => `${i.label} (${i.detail})`).join(" · ")}`}
+                  className="group absolute -translate-x-1/2 p-0.5 focus:outline-none"
                 >
                   <span
-                    className={`block h-2.5 w-2.5 rounded-full ring-2 transition-transform group-hover:scale-125 ${
-                      style.dot
-                    } ${
-                      isSelected
-                        ? "scale-125 ring-indigo-500 dark:ring-white"
-                        : "ring-white dark:ring-slate-900"
+                    className={`block h-2.5 w-2.5 rounded-full ring-2 transition-transform group-hover:scale-125 ${dotClass} ${
+                      isSelected ? "scale-125 ring-[var(--accent-primary)]" : "ring-white"
                     }`}
                   />
                 </button>
@@ -437,24 +406,24 @@ export function TimeTravelSlider({
             })}
           </div>
 
-          <div className="mt-1 flex items-center justify-between font-mono text-[11px] text-slate-500 dark:text-slate-400">
-            <span>{minDate}</span>
-            <span className="font-semibold text-indigo-600 dark:text-indigo-400">
-              Active as_of: {draftDate}
+          <div className="mt-1 flex items-center justify-between text-[11px] text-[var(--ink-muted)]">
+            <span className="font-mono tabular-nums">{minDate} (Included)</span>
+            <span className="font-mono font-semibold text-[var(--accent-primary)] tabular-nums">
+              Active Cutoff: {draftDate}
             </span>
-            <span>{maxDate}</span>
+            <span className="font-mono tabular-nums">{maxDate} (Excluded)</span>
           </div>
         </div>
 
-        {/* Clickable Milestone Timeline Pills */}
+        {/* Clean Milestone Jump Chips */}
         {milestones.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1.5 pt-1">
-            <span className="mr-1 text-[11px] font-medium text-slate-500 dark:text-slate-400">
-              Timeline events:
+          <div className="flex max-w-full flex-wrap items-center gap-1.5 pt-1">
+            <span className="mr-1 text-[11px] font-medium text-[var(--ink-muted)]">
+              Key dates:
             </span>
             {Array.from(groupedByDate.entries()).map(([dateStr, items]) => {
               const primary = items[0];
-              const style = CATEGORY_STYLE[primary.category];
+              const dotClass = DOT_COLORS[primary.category];
               const active = dateStr === draftDate;
               const labelSummary =
                 items.length === 1
@@ -466,18 +435,18 @@ export function TimeTravelSlider({
                   type="button"
                   onClick={() => commitDateImmediate(dateStr)}
                   title={items.map((i) => `${i.label}: ${i.detail}`).join("\n")}
-                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] font-medium transition ${
+                  className={`inline-flex max-w-full items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors ${
                     active
-                      ? "border-indigo-600 bg-indigo-600 text-white shadow-xs"
-                      : `${style.badge} hover:opacity-90`
+                      ? "border-[var(--accent-primary)] bg-[var(--accent-primary)] text-white"
+                      : "border-[var(--border-hairline)] bg-[var(--bg-subtle)]/70 text-[var(--ink-secondary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink-primary)]"
                   }`}
                 >
                   <span
                     className={`h-1.5 w-1.5 rounded-full ${
-                      active ? "bg-white" : style.dot
+                      active ? "bg-white" : dotClass
                     }`}
                   />
-                  <span className="font-mono">{dateStr}</span>
+                  <span className="font-mono tabular-nums">{dateStr}</span>
                   <span>· {labelSummary}</span>
                 </button>
               );
@@ -486,13 +455,13 @@ export function TimeTravelSlider({
         )}
       </div>
 
-      {/* Budget What-If + Run Spend Agent Controls */}
-      <div className="mt-5 flex flex-col gap-3 border-t border-slate-200 pt-4 sm:flex-row sm:items-center sm:justify-between dark:border-slate-800">
+      {/* Execution & What-If Control Bar */}
+      <div className="mt-5 flex flex-col gap-3 border-t border-[var(--border-hairline)] pt-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex flex-wrap items-center gap-3">
-          <label className="flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-300">
+          <label className="flex items-center gap-2 text-xs font-medium text-[var(--ink-secondary)]">
             <span className="inline-flex items-center gap-1">
-              <DollarSign className="h-3.5 w-3.5 text-slate-400" />
-              Budget What-If (USD):
+              <DollarSign className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
+              What-If Budget:
             </span>
             <input
               type="number"
@@ -501,7 +470,7 @@ export function TimeTravelSlider({
               value={budgetOverrideInput}
               onChange={(e) => onBudgetOverrideChange(e.target.value)}
               disabled={isStreaming}
-              className="w-28 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 focus:border-indigo-500 focus:outline-none disabled:opacity-50 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+              className="w-24 rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 py-1 font-mono text-xs text-[var(--ink-primary)] tabular-nums disabled:opacity-50"
             />
           </label>
           {budgetOverridden && (
@@ -509,23 +478,23 @@ export function TimeTravelSlider({
               type="button"
               onClick={() => onBudgetOverrideChange(String(context.request.budget_usd))}
               disabled={isStreaming}
-              className="text-xs font-medium text-indigo-600 hover:underline dark:text-indigo-400"
+              className="text-xs font-medium text-[var(--accent-primary)] hover:underline"
             >
               Reset (${context.request.budget_usd})
             </button>
           )}
 
-          <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1 dark:border-slate-800 dark:bg-slate-950">
-            <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-300">
+          <div className="flex items-center gap-2 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/70 px-2.5 py-1">
+            <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-[var(--ink-secondary)]">
               <input
                 type="checkbox"
                 checked={hitlEnabled}
                 onChange={(e) => onHitlEnabledChange(e.target.checked)}
                 disabled={isStreaming}
-                className="h-3.5 w-3.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                className="h-3.5 w-3.5 rounded border-[var(--border-strong)] accent-[var(--accent-primary)]"
               />
-              <ShieldCheck className="h-3.5 w-3.5 text-amber-500" />
-              <span>Approval Gate &gt; $</span>
+              <ShieldCheck className="h-3.5 w-3.5 text-[var(--state-warn-fg)]" />
+              <span>Human approval above $</span>
             </label>
             <input
               type="number"
@@ -535,27 +504,27 @@ export function TimeTravelSlider({
               value={approvalThresholdInput}
               onChange={(e) => onApprovalThresholdChange(e.target.value)}
               disabled={isStreaming || !hitlEnabled}
-              className="w-20 rounded-lg border border-slate-300 bg-white px-2 py-1 font-mono text-xs text-slate-900 focus:border-indigo-500 focus:outline-none disabled:opacity-45 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+              className="w-20 rounded border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2 py-0.5 font-mono text-xs text-[var(--ink-primary)] tabular-nums disabled:opacity-45"
             />
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2">
           {isStreaming ? (
             <button
               type="button"
               onClick={onCancelStream}
-              className="inline-flex items-center gap-2 rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-rose-700"
+              className="inline-flex items-center gap-2 rounded-lg bg-[var(--state-fail-fg)] px-4 py-2 text-xs font-semibold text-white transition-opacity hover:opacity-90"
             >
               <Square className="h-3.5 w-3.5 fill-current" />
-              Cancel Stream
+              Cancel Run
             </button>
           ) : (
             <button
               type="button"
               onClick={onRunAgent}
               disabled={budgetInvalid || thresholdInvalid || isContextLoading}
-              className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
+              className="inline-flex items-center gap-2 rounded-lg bg-[var(--accent-primary)] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-primary-hover)] disabled:cursor-not-allowed disabled:opacity-50"
             >
               <Play className="h-3.5 w-3.5 fill-current" />
               Run Spend Agent
@@ -564,21 +533,21 @@ export function TimeTravelSlider({
         </div>
       </div>
 
-      {/* HTTP 429 Friendly Rate Limit Banner */}
+      {/* HTTP 429 Rate Limit Notice */}
       {streamStatus === "rate_limited" && rateLimitInfo && (
         <div
           role="alert"
-          className="mt-4 flex flex-col gap-2 rounded-xl border border-amber-300/80 bg-amber-50 p-3.5 text-xs text-amber-900 sm:flex-row sm:items-center sm:justify-between dark:border-amber-500/40 dark:bg-amber-950/60 dark:text-amber-200"
+          className="mt-4 flex flex-col gap-2 rounded-lg border border-[var(--state-warn-border)] bg-[var(--state-warn-bg)] p-3 text-xs text-[var(--state-warn-fg)] sm:flex-row sm:items-center sm:justify-between"
         >
-          <div className="flex items-start gap-2.5">
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+          <div className="flex items-start gap-2">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
             <div>
-              <p className="font-semibold">Demo Rate Limit Reached (HTTP 429)</p>
+              <p className="font-semibold">Public Demo Rate Limit Reached</p>
               <p className="mt-0.5 opacity-90">{rateLimitInfo.message}</p>
             </div>
           </div>
           {retryCountdownSeconds !== null && (
-            <div className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-amber-300 bg-white/80 px-2.5 py-1 font-mono text-[11px] font-semibold dark:border-amber-500/40 dark:bg-amber-900/50">
+            <div className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-[var(--state-warn-border)] bg-white px-2.5 py-1 font-mono text-[11px] font-semibold tabular-nums">
               <Timer className="h-3.5 w-3.5" />
               {retryCountdownSeconds > 0
                 ? `Retry in ${retryCountdownSeconds}s`

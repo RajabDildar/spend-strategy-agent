@@ -4,6 +4,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Eye,
   Film,
   Image as ImageIcon,
@@ -104,6 +106,7 @@ export function CreativeInspector({
   const [uploadedCreatives, setUploadedCreatives] = useState<MediaUploadResponse[]>([]);
   const [selectedKey, setSelectedKey] = useState<string>("");
   const [activeSeekLabel, setActiveSeekLabel] = useState<string | null>(null);
+  const [uploadDrawerOpen, setUploadDrawerOpen] = useState(false);
 
   // Upload state
   const [isDragging, setIsDragging] = useState(false);
@@ -278,95 +281,98 @@ export function CreativeInspector({
 
   return (
     <section
-      aria-label="Multimodal creative inspector"
-      className="space-y-5 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900/80"
+      aria-label="Creative media inspector"
+      className="divide-y divide-[var(--border-hairline)] overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]"
     >
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-center gap-2">
-          <Eye className="h-4 w-4 text-indigo-500" />
-          <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
-            Multimodal Creative Inspector
-          </h2>
+      {/* Header & Selector Tabs */}
+      <div className="space-y-3 p-5">
+        <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center gap-2">
+            <Eye className="h-4 w-4 text-[var(--accent-primary)]" />
+            <h2 className="text-sm font-semibold text-[var(--ink-primary)]">
+              Creative Assets &amp; Video Timestamps
+            </h2>
+          </div>
+          <span className="text-xs text-[var(--ink-muted)]">
+            Inspect campaign ads, competitor references, and timestamped findings
+          </span>
         </div>
-        <span className="text-[11px] text-slate-500 dark:text-slate-400">
-          Images &amp; MP4 videos served directly via{" "}
-          <code className="font-mono">/api/v1/media</code>
-        </span>
-      </div>
 
-      {/* Ad & Upload Selector Tabs */}
-      <div className="flex flex-wrap gap-2">
-        {caseAds.map((ad) => {
-          const key = `ad:${ad.ad_id}`;
-          const active = selectedKey === key;
-          const hasInspection = inspectionsByAd.has(ad.ad_id);
-          const isVid = VIDEO_EXT_RE.test(ad.media_paths?.[0] || ad.media_path);
-          return (
-            <button
-              key={key}
-              type="button"
-              onClick={() => {
-                setSelectedKey(key);
-                setActiveSeekLabel(null);
-              }}
-              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
-                active
-                  ? "border-indigo-600 bg-indigo-600 text-white"
-                  : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300 dark:hover:bg-slate-800"
-              }`}
-            >
-              {isVid ? <Film className="h-3.5 w-3.5" /> : <ImageIcon className="h-3.5 w-3.5" />}
-              <span className="font-mono">{ad.ad_id}</span>
-              {ad.is_peer && (
-                <span
-                  className={`rounded px-1 py-0.5 text-[10px] ${
-                    active
-                      ? "bg-white/20 text-white"
-                      : "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300"
-                  }`}
-                >
-                  peer
-                </span>
-              )}
-              {hasInspection && (
-                <Sparkles
-                  className={`h-3 w-3 ${active ? "text-white" : "text-emerald-500"}`}
-                />
-              )}
-            </button>
-          );
-        })}
+        <div className="flex flex-wrap gap-2">
+          {caseAds.map((ad) => {
+            const key = `ad:${ad.ad_id}`;
+            const active = selectedKey === key;
+            const hasInspection = inspectionsByAd.has(ad.ad_id);
+            const isVid = VIDEO_EXT_RE.test(ad.media_paths?.[0] || ad.media_path);
+            return (
+              <button
+                key={key}
+                type="button"
+                onClick={() => {
+                  setSelectedKey(key);
+                  setActiveSeekLabel(null);
+                }}
+                className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                  active
+                    ? "border-[var(--accent-primary)] bg-[var(--accent-primary)] text-white"
+                    : "border-[var(--border-hairline)] bg-[var(--bg-subtle)]/70 text-[var(--ink-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)]"
+                }`}
+              >
+                {isVid ? <Film className="h-3.5 w-3.5" /> : <ImageIcon className="h-3.5 w-3.5" />}
+                <span className="font-mono">{ad.ad_id}</span>
+                {ad.is_peer && (
+                  <span
+                    className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                      active
+                        ? "bg-white/20 text-white"
+                        : "bg-[var(--state-warn-bg)] text-[var(--state-warn-fg)]"
+                    }`}
+                  >
+                    Peer
+                  </span>
+                )}
+                {hasInspection && (
+                  <Sparkles
+                    className={`h-3 w-3 ${
+                      active ? "text-white" : "text-[var(--state-pass-fg)]"
+                    }`}
+                  />
+                )}
+              </button>
+            );
+          })}
 
-        {uploadedCreatives.map((up) => {
-          const key = `upload:${up.filename}`;
-          const active = selectedKey === key;
-          return (
-            <button
-              key={key}
-              type="button"
-              onClick={() => {
-                setSelectedKey(key);
-                setActiveSeekLabel(null);
-              }}
-              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
-                active
-                  ? "border-emerald-600 bg-emerald-600 text-white"
-                  : "border-emerald-300 bg-emerald-50 text-emerald-900 hover:bg-emerald-100 dark:border-emerald-500/40 dark:bg-emerald-950/60 dark:text-emerald-200"
-              }`}
-            >
-              <UploadCloud className="h-3.5 w-3.5" />
-              <span className="max-w-[140px] truncate">{up.original_filename}</span>
-            </button>
-          );
-        })}
+          {uploadedCreatives.map((up) => {
+            const key = `upload:${up.filename}`;
+            const active = selectedKey === key;
+            return (
+              <button
+                key={key}
+                type="button"
+                onClick={() => {
+                  setSelectedKey(key);
+                  setActiveSeekLabel(null);
+                }}
+                className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                  active
+                    ? "border-[var(--state-pass-fg)] bg-[var(--state-pass-fg)] text-white"
+                    : "border-[var(--state-pass-border)] bg-[var(--state-pass-bg)] text-[var(--state-pass-fg)]"
+                }`}
+              >
+                <UploadCloud className="h-3.5 w-3.5" />
+                <span className="max-w-[140px] truncate">{up.original_filename}</span>
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {/* Media Viewer + Structured Findings */}
       {(selectedAd || selectedUpload) && (
-        <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-          {/* Left: Image or Video Player */}
-          <div className="space-y-3 lg:col-span-5">
-            <div className="overflow-hidden rounded-xl border border-slate-200 bg-slate-950 dark:border-slate-800">
+        <div className="grid grid-cols-1 divide-y divide-[var(--border-hairline)] lg:grid-cols-12 lg:divide-x lg:divide-y-0">
+          {/* Left: Untinted Media Stage & Copy */}
+          <div className="space-y-4 p-5 lg:col-span-5">
+            <div className="overflow-hidden rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)]">
               {activeMediaUrl ? (
                 isVideo ? (
                   <video
@@ -387,40 +393,38 @@ export function CreativeInspector({
                   />
                 )
               ) : (
-                <div className="flex h-48 items-center justify-center text-xs text-slate-400">
-                  No media file path available
+                <div className="flex h-48 items-center justify-center text-xs text-[var(--ink-muted)]">
+                  No creative file linked
                 </div>
               )}
             </div>
 
-            {/* Ad Metadata / Copy */}
             {selectedAd && (
-              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-xs dark:border-slate-800 dark:bg-slate-950/60">
+              <div className="space-y-2 border-t border-[var(--border-hairline)] pt-3 text-xs">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-semibold text-slate-900 dark:text-white">
+                  <span className="font-semibold text-[var(--ink-primary)]">
                     {selectedAd.brand} ({selectedAd.ad_source})
                   </span>
                   {selectedAd.cta && (
-                    <span className="rounded-md bg-indigo-100 px-2 py-0.5 text-[11px] font-semibold text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200">
+                    <span className="rounded bg-[var(--accent-tint)] px-2 py-0.5 text-[11px] font-medium text-[var(--accent-primary)]">
                       CTA: {selectedAd.cta}
                     </span>
                   )}
                 </div>
                 {selectedAd.ad_copy && (
-                  <p className="mt-2 leading-relaxed text-slate-700 dark:text-slate-300">
+                  <p className="leading-relaxed text-[var(--ink-secondary)]">
                     “{selectedAd.ad_copy}”
                   </p>
                 )}
               </div>
             )}
 
-            {/* Video Segment Metrics (always visible from CaseContextResponse when present) */}
             {activeSegments.length > 0 && (
-              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-xs dark:border-slate-800 dark:bg-slate-950/60">
-                <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                  Video Retention &amp; CTA Segments (click timestamp to seek)
+              <div className="space-y-2 border-t border-[var(--border-hairline)] pt-3 text-xs">
+                <p className="text-[11px] font-semibold text-[var(--ink-primary)]">
+                  Video Retention &amp; CTA Segments (click to seek)
                 </p>
-                <div className="space-y-1.5">
+                <div className="divide-y divide-[var(--border-hairline)] rounded-lg border border-[var(--border-hairline)]">
                   {activeSegments.map((seg) => {
                     const start = msToMmSs(seg.segment_start_ms);
                     const end = msToMmSs(seg.segment_end_ms);
@@ -429,27 +433,27 @@ export function CreativeInspector({
                     return (
                       <div
                         key={seg.segment_report_id}
-                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 dark:border-slate-800 dark:bg-slate-900"
+                        className="flex flex-wrap items-center justify-between gap-2 px-3 py-2"
                       >
                         <button
                           type="button"
                           onClick={() => seekVideoTo(start, label)}
-                          className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-mono text-[11px] font-semibold transition ${
+                          className={`inline-flex items-center gap-1 rounded px-2 py-0.5 font-mono text-[11px] font-semibold transition-colors ${
                             isSeekingThis
-                              ? "bg-indigo-600 text-white"
-                              : "bg-indigo-50 text-indigo-700 hover:bg-indigo-100 dark:bg-indigo-950 dark:text-indigo-300"
+                              ? "bg-[var(--accent-primary)] text-white"
+                              : "bg-[var(--accent-tint)] text-[var(--accent-primary)] hover:bg-[var(--accent-border)]/50"
                           }`}
                         >
                           <Play className="h-2.5 w-2.5 fill-current" />
                           {label}
                         </button>
-                        <div className="font-mono text-[11px] text-slate-600 dark:text-slate-300">
+                        <div className="font-mono text-[11px] text-[var(--ink-secondary)] tabular-nums">
                           {seg.retention_pct !== null && seg.retention_pct !== undefined
-                            ? `${seg.retention_pct}% ret`
-                            : ""}{" "}
+                            ? `${seg.retention_pct}% retention`
+                            : ""}
                           {seg.cta_clicks_per_100_starts !== null &&
                           seg.cta_clicks_per_100_starts !== undefined
-                            ? `· ${seg.cta_clicks_per_100_starts} CTA/100`
+                            ? ` · ${seg.cta_clicks_per_100_starts} CTA/100`
                             : ""}
                         </div>
                       </div>
@@ -460,45 +464,45 @@ export function CreativeInspector({
             )}
           </div>
 
-          {/* Right: Gemini Structured Findings & Clickable Timestamps */}
-          <div className="space-y-3 lg:col-span-7">
+          {/* Right: Structured AI Findings & Clickable Timestamps */}
+          <div className="space-y-4 p-5 lg:col-span-7">
             {activeInspection ? (
-              <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4 text-xs dark:border-slate-800 dark:bg-slate-950/60">
+              <div className="space-y-4 text-xs">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 font-semibold text-slate-900 dark:text-white">
-                    <Sparkles className="h-4 w-4 text-indigo-500" />
-                    Gemini Multimodal Findings ({activeInspection.inspection.media_kind})
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--ink-primary)]">
+                    <Sparkles className="h-4 w-4 text-[var(--accent-primary)]" />
+                    Multimodal Creative Audit ({activeInspection.inspection.media_kind})
                   </span>
                   <div className="flex items-center gap-1.5">
                     {activeInspection.model && (
-                      <span className="rounded bg-slate-200 px-2 py-0.5 font-mono text-[10px] dark:bg-slate-800">
+                      <span className="rounded bg-[var(--bg-subtle)] px-2 py-0.5 font-mono text-[10px] text-[var(--ink-secondary)]">
                         {activeInspection.model}
                       </span>
                     )}
                     <span
-                      className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                      className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium ${
                         activeInspection.cacheHit
-                          ? "border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-500/40 dark:bg-emerald-950/60 dark:text-emerald-300"
-                          : "border-indigo-300 bg-indigo-50 text-indigo-800 dark:border-indigo-500/40 dark:bg-indigo-950/60 dark:text-indigo-300"
+                          ? "border-[var(--state-pass-border)] bg-[var(--state-pass-bg)] text-[var(--state-pass-fg)]"
+                          : "border-[var(--accent-border)] bg-[var(--accent-tint)] text-[var(--accent-primary)]"
                       }`}
                     >
                       <Zap className="h-2.5 w-2.5" />
-                      {activeInspection.cacheHit ? "cache_hit" : "live_vision"}
+                      {activeInspection.cacheHit ? "Cached" : "Live Vision"}
                     </span>
                   </div>
                 </div>
 
-                <p className="leading-relaxed text-slate-700 dark:text-slate-300">
+                <p className="max-w-[65ch] leading-relaxed text-[var(--ink-secondary)]">
                   {activeInspection.inspection.concise_summary}
                 </p>
 
                 <div className="flex flex-wrap gap-2">
-                  <span className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] dark:border-slate-700 dark:bg-slate-900">
-                    <Languages className="h-3 w-3 text-slate-400" />
+                  <span className="inline-flex items-center gap-1 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/60 px-2.5 py-1 text-[11px] text-[var(--ink-primary)]">
+                    <Languages className="h-3 w-3 text-[var(--ink-muted)]" />
                     Language: <strong>{activeInspection.inspection.creative_language}</strong>
                   </span>
                   {activeInspection.inspection.visible_cta && (
-                    <span className="inline-flex items-center gap-1 rounded-md border border-emerald-300/80 bg-emerald-50 px-2 py-1 text-[11px] font-medium text-emerald-800 dark:border-emerald-500/40 dark:bg-emerald-950/60 dark:text-emerald-300">
+                    <span className="inline-flex items-center gap-1 rounded-md border border-[var(--state-pass-border)] bg-[var(--state-pass-bg)] px-2.5 py-1 text-[11px] font-medium text-[var(--state-pass-fg)]">
                       <CheckCircle2 className="h-3 w-3" />
                       Visible CTA: {activeInspection.inspection.visible_cta}
                     </span>
@@ -507,15 +511,15 @@ export function CreativeInspector({
 
                 {(activeInspection.inspection.visible_headlines_and_text ?? []).length > 0 && (
                   <div>
-                    <p className="mb-1 flex items-center gap-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                      <MessageSquareText className="h-3 w-3" />
-                      Visible On-Screen Text &amp; Headlines
+                    <p className="mb-1.5 flex items-center gap-1 text-[11px] font-semibold text-[var(--ink-secondary)]">
+                      <MessageSquareText className="h-3.5 w-3.5" />
+                      On-Screen Text &amp; Headlines
                     </p>
                     <div className="flex flex-wrap gap-1.5">
                       {activeInspection.inspection.visible_headlines_and_text?.map((txt, idx) => (
                         <span
                           key={idx}
-                          className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                          className="rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/60 px-2 py-0.5 text-[11px] text-[var(--ink-primary)]"
                         >
                           {txt}
                         </span>
@@ -525,50 +529,46 @@ export function CreativeInspector({
                 )}
 
                 {activeInspection.inspection.audio_or_voiceover_summary && (
-                  <div className="flex items-start gap-2 rounded-lg border border-slate-200 bg-white p-2.5 dark:border-slate-800 dark:bg-slate-900">
-                    <Volume2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-indigo-500" />
-                    <p className="text-[11px] text-slate-700 dark:text-slate-300">
+                  <div className="flex items-start gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/40 p-3">
+                    <Volume2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--accent-primary)]" />
+                    <p className="text-[11px] leading-relaxed text-[var(--ink-secondary)]">
                       {activeInspection.inspection.audio_or_voiceover_summary}
                     </p>
                   </div>
                 )}
 
-                {/* Timestamped Video Scenes */}
                 {(activeInspection.inspection.timestamped_scenes ?? []).length > 0 && (
                   <div className="space-y-2">
-                    <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                      Timestamped Scenes (click badge to seek video)
+                    <p className="text-[11px] font-semibold text-[var(--ink-primary)]">
+                      Timestamped Scenes (click timestamp to seek video)
                     </p>
-                    <div className="space-y-2">
+                    <div className="divide-y divide-[var(--border-hairline)] rounded-lg border border-[var(--border-hairline)]">
                       {activeInspection.inspection.timestamped_scenes?.map((scene, idx) => {
                         const label = `${scene.start_mm_ss}–${scene.end_mm_ss}`;
                         const isSeeking = activeSeekLabel === label;
                         return (
-                          <div
-                            key={idx}
-                            className="rounded-lg border border-slate-200 bg-white p-2.5 dark:border-slate-800 dark:bg-slate-900"
-                          >
+                          <div key={idx} className="p-3">
                             <div className="flex flex-wrap items-center gap-2">
                               <button
                                 type="button"
                                 onClick={() => seekVideoTo(scene.start_mm_ss, label)}
                                 disabled={!isVideo}
-                                className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-mono text-[11px] font-semibold transition disabled:opacity-60 ${
+                                className={`inline-flex items-center gap-1 rounded px-2 py-0.5 font-mono text-[11px] font-semibold transition-colors disabled:opacity-50 ${
                                   isSeeking
-                                    ? "bg-indigo-600 text-white"
-                                    : "bg-indigo-50 text-indigo-700 hover:bg-indigo-100 dark:bg-indigo-950 dark:text-indigo-300"
+                                    ? "bg-[var(--accent-primary)] text-white"
+                                    : "bg-[var(--accent-tint)] text-[var(--accent-primary)] hover:bg-[var(--accent-border)]/50"
                                 }`}
                               >
                                 <Play className="h-2.5 w-2.5 fill-current" />
                                 {label}
                               </button>
                               {scene.cta_visible && (
-                                <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-medium text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
+                                <span className="rounded bg-[var(--state-pass-bg)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--state-pass-fg)]">
                                   CTA: {scene.cta_visible}
                                 </span>
                               )}
                             </div>
-                            <p className="mt-1.5 text-[11px] leading-relaxed text-slate-700 dark:text-slate-300">
+                            <p className="mt-1.5 text-[11px] leading-relaxed text-[var(--ink-secondary)]">
                               {scene.description}
                             </p>
                           </div>
@@ -578,64 +578,61 @@ export function CreativeInspector({
                   </div>
                 )}
 
-                {/* Segment Window Analysis lines */}
                 {(activeInspection.inspection.segment_window_analysis ?? []).length > 0 && (
                   <div className="space-y-1.5">
-                    <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    <p className="text-[11px] font-semibold text-[var(--ink-primary)]">
                       Segment Window Analysis
                     </p>
-                    {activeInspection.inspection.segment_window_analysis?.map((line, idx) => {
-                      const tsMatch = line.match(TIMESTAMP_RE);
-                      return (
-                        <div
-                          key={idx}
-                          className="flex items-start gap-2 rounded-lg border border-slate-200 bg-white p-2 text-[11px] dark:border-slate-800 dark:bg-slate-900"
-                        >
-                          {tsMatch && isVideo && (
-                            <button
-                              type="button"
-                              onClick={() => seekVideoTo(tsMatch[1], tsMatch[1])}
-                              className="shrink-0 rounded bg-indigo-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-indigo-700 hover:bg-indigo-100 dark:bg-indigo-950 dark:text-indigo-300"
-                            >
-                              ▶ {tsMatch[1]}
-                            </button>
-                          )}
-                          <span className="text-slate-700 dark:text-slate-300">{line}</span>
-                        </div>
-                      );
-                    })}
+                    <div className="space-y-1.5">
+                      {activeInspection.inspection.segment_window_analysis?.map((line, idx) => {
+                        const tsMatch = line.match(TIMESTAMP_RE);
+                        return (
+                          <div
+                            key={idx}
+                            className="flex items-start gap-2 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/40 p-2.5 text-[11px]"
+                          >
+                            {tsMatch && isVideo && (
+                              <button
+                                type="button"
+                                onClick={() => seekVideoTo(tsMatch[1], tsMatch[1])}
+                                className="inline-flex shrink-0 items-center gap-1 rounded bg-[var(--accent-tint)] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--accent-primary)] hover:bg-[var(--accent-border)]/50"
+                              >
+                                <Play className="h-2.5 w-2.5 fill-current" />
+                                {tsMatch[1]}
+                              </button>
+                            )}
+                            <span className="text-[var(--ink-secondary)]">{line}</span>
+                          </div>
+                        );
+                      })}
+                    </div>
                   </div>
                 )}
               </div>
             ) : (
-              <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/70 p-4 text-xs text-slate-500 dark:border-slate-700 dark:bg-slate-950/40 dark:text-slate-400">
-                <p className="font-medium text-slate-700 dark:text-slate-300">
-                  No Gemini creative inspection cached in trace for this ad yet.
+              <div className="rounded-lg border border-dashed border-[var(--border-strong)] bg-[var(--bg-subtle)]/40 p-5 text-xs text-[var(--ink-secondary)]">
+                <p className="font-semibold text-[var(--ink-primary)]">
+                  No AI visual audit recorded for this creative yet
                 </p>
-                <p className="mt-1">
-                  Run the Spend Agent (when the case asks about visual/video details) or upload a
-                  creative below to inspect it directly with{" "}
-                  <code className="font-mono">POST /api/v1/media/upload</code>.
+                <p className="mt-1 leading-relaxed">
+                  Run the Spend Agent when the case question asks about visual/video elements, or
+                  open the custom creative uploader below to inspect a local file directly.
                 </p>
               </div>
             )}
 
-            {/* Plan Creative Recommendations */}
             {activeRecommendations.length > 0 && (
-              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 text-xs dark:border-slate-800 dark:bg-slate-950/60">
-                <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              <div className="space-y-2 border-t border-[var(--border-hairline)] pt-4 text-xs">
+                <p className="text-[11px] font-semibold text-[var(--ink-primary)]">
                   Agent Creative Recommendations ({activeRecommendations.length})
                 </p>
-                <div className="space-y-2">
+                <div className="divide-y divide-[var(--border-hairline)] rounded-lg border border-[var(--border-hairline)]">
                   {activeRecommendations.map((rec, idx) => {
                     const tsMatch = rec.reference?.match(TIMESTAMP_RE);
                     return (
-                      <div
-                        key={idx}
-                        className="rounded-lg border border-slate-200 bg-white p-2.5 dark:border-slate-800 dark:bg-slate-900"
-                      >
+                      <div key={idx} className="p-3">
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="font-semibold text-slate-900 dark:text-white">
+                          <span className="font-semibold text-[var(--ink-primary)]">
                             {rec.element}
                             {rec.ad_variant_id ? ` (${rec.ad_variant_id})` : ""}
                           </span>
@@ -643,24 +640,20 @@ export function CreativeInspector({
                             <button
                               type="button"
                               onClick={() => seekVideoTo(tsMatch[1], rec.reference ?? tsMatch[1])}
-                              className="inline-flex items-center gap-1 rounded bg-indigo-50 px-2 py-0.5 font-mono text-[10px] font-semibold text-indigo-700 hover:bg-indigo-100 dark:bg-indigo-950 dark:text-indigo-300"
+                              className="inline-flex items-center gap-1 rounded bg-[var(--accent-tint)] px-2 py-0.5 font-mono text-[10px] font-semibold text-[var(--accent-primary)]"
                             >
                               <Play className="h-2.5 w-2.5 fill-current" />
                               {rec.reference}
                             </button>
                           ) : rec.reference ? (
-                            <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                            <span className="font-mono text-[10px] text-[var(--ink-muted)]">
                               {rec.reference}
                             </span>
                           ) : null}
                         </div>
-                        <p className="mt-1 text-slate-700 dark:text-slate-300">
-                          {rec.proposed_change}
-                        </p>
+                        <p className="mt-1 text-[var(--ink-secondary)]">{rec.proposed_change}</p>
                         {rec.reason && (
-                          <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                            {rec.reason}
-                          </p>
+                          <p className="mt-1 text-[11px] text-[var(--ink-muted)]">{rec.reason}</p>
                         )}
                       </div>
                     );
@@ -672,111 +665,123 @@ export function CreativeInspector({
         </div>
       )}
 
-      {/* Drag-and-Drop Upload Zone */}
-      <div className="border-t border-slate-200 pt-4 dark:border-slate-800">
-        <div className="mb-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
-          <input
-            type="text"
-            value={uploadAdId}
-            onChange={(e) => setUploadAdId(e.target.value)}
-            placeholder="Optional ad_id (e.g. ad_test_01)"
-            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-          />
-          <input
-            type="text"
-            value={uploadAdCopy}
-            onChange={(e) => setUploadAdCopy(e.target.value)}
-            placeholder="Optional companion ad copy"
-            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-          />
-          <input
-            type="text"
-            value={uploadCta}
-            onChange={(e) => setUploadCta(e.target.value)}
-            placeholder="Optional CTA label (e.g. Shop Now)"
-            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-          />
-        </div>
-
-        <div
-          onDragOver={(e) => {
-            e.preventDefault();
-            setIsDragging(true);
-          }}
-          onDragLeave={() => setIsDragging(false)}
-          onDrop={(e) => {
-            e.preventDefault();
-            setIsDragging(false);
-            const dropped = e.dataTransfer.files?.[0];
-            if (dropped) {
-              void handleUploadFile(dropped);
-            }
-          }}
-          className={`flex flex-col items-center justify-center rounded-xl border-2 border-dashed px-4 py-6 text-center text-xs transition ${
-            isDragging
-              ? "border-indigo-500 bg-indigo-50/70 dark:bg-indigo-950/40"
-              : "border-slate-300 bg-slate-50/60 hover:border-slate-400 dark:border-slate-700 dark:bg-slate-950/40"
-          }`}
+      {/* Collapsible Custom Creative Upload Drawer */}
+      <div className="p-4 text-xs">
+        <button
+          type="button"
+          onClick={() => setUploadDrawerOpen((v) => !v)}
+          className="inline-flex items-center gap-1.5 font-medium text-[var(--ink-primary)] transition-colors hover:text-[var(--accent-primary)]"
         >
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".png,.jpg,.jpeg,.webp,.mp4,image/png,image/jpeg,image/webp,video/mp4"
-            className="hidden"
-            onChange={(e) => {
-              const picked = e.target.files?.[0];
-              if (picked) {
-                void handleUploadFile(picked);
-              }
-              e.target.value = "";
-            }}
-          />
-
-          {uploading ? (
-            <div className="flex items-center gap-2 text-indigo-600 dark:text-indigo-400">
-              <Loader2 className="h-5 w-5 animate-spin" />
-              <span className="font-medium">
-                Uploading &amp; running multimodal inspection…
-              </span>
-            </div>
+          {uploadDrawerOpen ? (
+            <ChevronDown className="h-3.5 w-3.5" />
           ) : (
-            <>
-              <UploadCloud className="h-6 w-6 text-indigo-500" />
-              <p className="mt-2 font-medium text-slate-800 dark:text-slate-200">
-                Drag and drop a creative image or MP4 video here
-              </p>
-              <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                Supports PNG, JPG, WebP, or MP4 up to 20 MB via{" "}
-                <code className="font-mono">POST /api/v1/media/upload</code>
-              </p>
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="mt-3 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 shadow-2xs transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
-              >
-                Choose File
-              </button>
-            </>
+            <ChevronRight className="h-3.5 w-3.5" />
           )}
-        </div>
+          <UploadCloud className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
+          <span>Test a Custom Creative Upload (PNG, JPG, WebP, or MP4)</span>
+        </button>
 
-        {uploadError && (
-          <div
-            role="alert"
-            className={`mt-3 flex items-start gap-2 rounded-xl border p-3 text-xs ${
-              uploadRateLimited
-                ? "border-amber-300 bg-amber-50 text-amber-950 dark:border-amber-500/40 dark:bg-amber-950/50 dark:text-amber-200"
-                : "border-rose-300 bg-rose-50 text-rose-900 dark:border-rose-500/40 dark:bg-rose-950/50 dark:text-rose-200"
-            }`}
-          >
-            <AlertCircle
-              className={`mt-0.5 h-4 w-4 shrink-0 ${
-                uploadRateLimited
-                  ? "text-amber-600 dark:text-amber-400"
-                  : "text-rose-600 dark:text-rose-400"
+        {uploadDrawerOpen && (
+          <div className="mt-4 space-y-3">
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+              <input
+                type="text"
+                value={uploadAdId}
+                onChange={(e) => setUploadAdId(e.target.value)}
+                placeholder="Optional Ad ID (e.g. ad_test_01)"
+                aria-label="Optional Ad ID"
+                className="rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)]"
+              />
+              <input
+                type="text"
+                value={uploadAdCopy}
+                onChange={(e) => setUploadAdCopy(e.target.value)}
+                placeholder="Optional companion ad copy"
+                aria-label="Optional companion ad copy"
+                className="rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)]"
+              />
+              <input
+                type="text"
+                value={uploadCta}
+                onChange={(e) => setUploadCta(e.target.value)}
+                placeholder="Optional CTA label (e.g. Shop Now)"
+                aria-label="Optional CTA label"
+                className="rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)]"
+              />
+            </div>
+
+            <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                setIsDragging(true);
+              }}
+              onDragLeave={() => setIsDragging(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setIsDragging(false);
+                const dropped = e.dataTransfer.files?.[0];
+                if (dropped) {
+                  void handleUploadFile(dropped);
+                }
+              }}
+              className={`flex flex-col items-center justify-center rounded-lg border border-dashed px-4 py-6 text-center transition-colors ${
+                isDragging
+                  ? "border-[var(--accent-primary)] bg-[var(--accent-tint)]"
+                  : "border-[var(--border-strong)] bg-[var(--bg-subtle)]/40 hover:border-[var(--ink-muted)]"
               }`}
-            />
-            <span>{uploadError}</span>
+            >
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".png,.jpg,.jpeg,.webp,.mp4,image/png,image/jpeg,image/webp,video/mp4"
+                className="hidden"
+                onChange={(e) => {
+                  const picked = e.target.files?.[0];
+                  if (picked) {
+                    void handleUploadFile(picked);
+                  }
+                  e.target.value = "";
+                }}
+              />
+
+              {uploading ? (
+                <div className="flex items-center gap-2 text-[var(--accent-primary)]">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <span className="font-medium">Uploading &amp; inspecting creative…</span>
+                </div>
+              ) : (
+                <>
+                  <UploadCloud className="h-5 w-5 text-[var(--accent-primary)]" />
+                  <p className="mt-2 font-medium text-[var(--ink-primary)]">
+                    Drop an image or MP4 video here
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-[var(--ink-muted)]">
+                    PNG, JPG, WebP, or MP4 up to 20 MB
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="mt-3 rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ink-primary)] transition-colors hover:bg-[var(--bg-subtle)]"
+                  >
+                    Choose File
+                  </button>
+                </>
+              )}
+            </div>
+
+            {uploadError && (
+              <div
+                role="alert"
+                className={`flex items-start gap-2 rounded-lg border p-3 text-xs ${
+                  uploadRateLimited
+                    ? "border-[var(--state-warn-border)] bg-[var(--state-warn-bg)] text-[var(--state-warn-fg)]"
+                    : "border-[var(--state-fail-border)] bg-[var(--state-fail-bg)] text-[var(--state-fail-fg)]"
+                }`}
+              >
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>{uploadError}</span>
+              </div>
+            )}
           </div>
         )}
       </div>
